@@ -43,9 +43,10 @@ function baseSettings(over = {}) {
   };
 }
 
-function loadBackground({ tabs, settings, target = TARGET, instant = true }) {
-  const store = { settings, target, run: null };
+function loadBackground({ tabs, settings, target = TARGET, targets, instant = true, notFound = [], throwOnce = [] }) {
+  const store = { settings, target, targets, run: null };
   const clicked = [];
+  const clickedSteps = [];
   const removed = [];
   const windowsRemoved = [];
   const waits = [];
@@ -116,7 +117,12 @@ function loadBackground({ tabs, settings, target = TARGET, instant = true }) {
     },
     scripting: {
       async executeScript(details) {
+        const sel = details.args && details.args[0] && details.args[0].selector;
+        const t = throwOnce.indexOf(sel);
+        if (t >= 0) { throwOnce.splice(t, 1); throw new Error('Frame was removed'); }
+        if (notFound.includes(sel)) return [{ result: { ok: false, reason: 'missing' } }];
         clicked.push(details.target.tabId);
+        clickedSteps.push(details.target.tabId + ':' + sel);
         return [{ result: { ok: true, method: 'test' } }];
       }
     }
@@ -134,7 +140,7 @@ function loadBackground({ tabs, settings, target = TARGET, instant = true }) {
   vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
 
   return {
-    context, store, clicked, removed, windowsRemoved, waits,
+    context, store, clicked, clickedSteps, removed, windowsRemoved, waits,
     cleanup() {
       timerApi.cleanup();
       for (const id of timeouts) realClearTimeout(id);
@@ -265,7 +271,7 @@ function loadPopup(settings) {
       addEventListener(event, fn) { this.listeners[event] = fn; }
     };
   }
-  for (const id of ['delaySec', 'afterClickSec', 'findTimeoutSec', 'initialDelaySec']) make(id, 'number');
+  for (const id of ['delaySec', 'afterClickSec', 'findTimeoutSec', 'initialDelaySec', 'stepDelaySec']) make(id, 'number');
   for (const id of ['order', 'clickMode', 'onNotFound']) make(id, 'select');
   make('coordFallback', 'checkbox');
   for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'clearTarget']) {
@@ -294,7 +300,10 @@ function loadPopup(settings) {
   const context = {
     chrome,
     console,
-    document: { getElementById: (id) => elements[id] },
+    document: {
+      getElementById: (id) => elements[id],
+      createElement: () => ({ style: {}, append() {}, appendChild() {}, addEventListener() {} })
+    },
     Date, Math, Number, parseFloat, parseInt, Object, Array, Promise, isFinite,
     setInterval(fn, ms, ...args) {
       const id = realSetInterval(fn, ms, ...args);
@@ -451,6 +460,105 @@ serial('settings popup has a first-click delay field defaulting to 0 seconds', a
     env.elements.initialDelaySec.value = '-2';
     await env.context.saveSettings();
     assert.equal(env.store.settings.initialDelaySec, 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('a single open tab is clicked and kept open', async () => {
+  const tabs = makeTabs(1);
+  const env = loadBackground({ tabs, settings: baseSettings() });
+  try {
+    const started = await env.context.start(1, 1);
+    assert.equal(started.ok, true);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'single tab did not finish');
+    assert.deepEqual(env.clicked, [1]);
+    assert.deepEqual(env.removed, []);
+    assert.equal(env.store.run.done, 1);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('each tab runs every click step in order before closing', async () => {
+  const tabs = makeTabs(3);
+  const targets = [
+    { selector: '#a', pageX: 1, pageY: 1 },
+    { selector: '#b', pageX: 2, pageY: 2 },
+    { selector: '#c', pageX: 3, pageY: 3 }
+  ];
+  const env = loadBackground({
+    tabs, targets, target: null,
+    settings: baseSettings({ delaySec: 5, afterClickSec: 2, stepDelaySec: 1.5 })
+  });
+  try {
+    const started = await env.context.start(1, 1);
+    assert.equal(started.ok, true);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'multi-step did not finish');
+    assert.deepEqual(env.clickedSteps, [
+      '1:#a', '1:#b', '1:#c', '2:#a', '2:#b', '2:#c', '3:#a', '3:#b', '3:#c'
+    ]);
+    assert.deepEqual(env.removed, [1, 2]);
+    assert.deepEqual(env.waits.slice(0, 5).map((w) => w.phase + ':' + w.waitMs), [
+      'click:0', 'click:1500', 'click:1500', 'close:2000', 'click:5000'
+    ]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('a missing later step with skip keeps that tab and moves on', async () => {
+  const tabs = makeTabs(3);
+  const targets = [{ selector: '#a' }, { selector: '#gone' }];
+  const env = loadBackground({
+    tabs, targets, target: null, notFound: ['#gone'],
+    settings: baseSettings({ onNotFound: 'skip' })
+  });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'skip run did not finish');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '2:#a', '3:#a']);
+    assert.deepEqual(env.removed, []);
+    assert.equal(env.store.run.skipped, 3);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('editing the step list mid-run does not change the running steps', async () => {
+  const tabs = makeTabs(3);
+  const targets = [{ selector: '#a' }, { selector: '#b' }];
+  const env = loadBackground({ tabs, targets, target: null, settings: baseSettings() });
+  try {
+    await env.context.start(1, 1);
+    env.store.targets = [{ selector: '#x' }];
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'edited run did not finish');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:#b', '2:#a', '2:#b', '3:#a', '3:#b']);
+    assert.deepEqual(env.removed, [1, 2]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('a later step retries when the page was navigating', async () => {
+  const tabs = makeTabs(2);
+  const targets = [{ selector: '#a' }, { selector: '#b' }];
+  const env = loadBackground({ tabs, targets, target: null, throwOnce: ['#b'], settings: baseSettings() });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'retry run did not finish');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:#b', '2:#a', '2:#b']);
+    assert.deepEqual(env.removed, [1]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('start fails without any click step', async () => {
+  const env = loadBackground({ tabs: makeTabs(2), targets: [], target: null, settings: baseSettings() });
+  try {
+    const res = await env.context.start(1, 1);
+    assert.equal(res.ok, false);
   } finally {
     env.cleanup();
   }

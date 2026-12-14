@@ -108,3 +108,13 @@ pre {
   max-height: 140px; overflow: auto; font-size: 11px; white-space: pre-wrap;
   background: var(--field); border-radius: 8px; padding: 6px; margin: 8px 0 0;
 }
+
+.step {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+}
+.step + .step { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); }
+.step span { white-space: pre-wrap; word-break: break-all; }
+.step .link { flex: none; }

@@ -2,25 +2,26 @@ const DEFAULTS = {
   initialDelaySec: 0,
   delaySec: 5,
   afterClickSec: 1,
+  stepDelaySec: 1,
   order: 'current',
   clickMode: 'element',
   coordFallback: true,
   onNotFound: 'stop',
   findTimeoutSec: 5
 };
-const FIELDS = ['initialDelaySec', 'delaySec', 'afterClickSec', 'findTimeoutSec', 'order', 'clickMode', 'coordFallback', 'onNotFound'];
+const FIELDS = ['initialDelaySec', 'delaySec', 'afterClickSec', 'stepDelaySec', 'findTimeoutSec', 'order', 'clickMode', 'coordFallback', 'onNotFound'];
 const $ = (id) => document.getElementById(id);
 let currentRun = null;
 
 async function loadAll() {
-  const { settings, target, run } = await chrome.storage.local.get(['settings', 'target', 'run']);
+  const { settings, targets, target, run } = await chrome.storage.local.get(['settings', 'targets', 'target', 'run']);
   const s = { ...DEFAULTS, ...(settings || {}) };
   for (const f of FIELDS) {
     const el = $(f);
     if (el.type === 'checkbox') el.checked = !!s[f];
     else el.value = s[f];
   }
-  renderTarget(target);
+  renderTargets(Array.isArray(targets) ? targets : (target ? [target] : []));
   renderRun(run);
 }
 
@@ -37,11 +38,36 @@ async function saveSettings() {
   await chrome.storage.local.set({ settings: s });
 }
 
-function renderTarget(t) {
-  if (!t) { $('target').textContent = '저장된 위치 없음 — [위치 지정]을 눌러 페이지에서 클릭할 곳을 선택하세요.'; return; }
-  const desc = t.text ? ` "${t.text}"` : '';
-  $('target').textContent =
-    `선택자: ${t.selector}\n좌표: (${t.pageX}, ${t.pageY})  <${t.tag}>${desc}`;
+let currentTargets = [];
+function renderTargets(list) {
+  currentTargets = list || [];
+  const box = $('target');
+  box.textContent = '';
+  $('pick').textContent = currentTargets.length ? '단계 추가' : '위치 지정';
+  if (!currentTargets.length) {
+    box.textContent = '저장된 위치 없음 — [위치 지정]을 눌러 페이지에서 클릭할 곳을 선택하세요.';
+    return;
+  }
+  currentTargets.forEach((t, i) => {
+    const row = document.createElement('div');
+    row.className = 'step';
+    const text = document.createElement('span');
+    const desc = t.text ? ` "${t.text}"` : '';
+    text.textContent = `${i + 1}. ${t.selector}\n   (${t.pageX}, ${t.pageY}) <${t.tag}>${desc}`;
+    const del = document.createElement('button');
+    del.className = 'link';
+    del.textContent = '삭제';
+    del.title = `${i + 1}단계 삭제`;
+    del.addEventListener('click', () => removeTarget(i));
+    row.append(text, del);
+    box.appendChild(row);
+  });
+}
+
+async function removeTarget(i) {
+  const targets = currentTargets.filter((_, k) => k !== i);
+  await chrome.storage.local.set({ targets });
+  await chrome.storage.local.remove('target');
 }
 
 function renderRun(run) {
@@ -74,14 +100,15 @@ function renderCountdown() {
     return;
   }
   const left = Math.max(0, run.nextAt - Date.now());
+  const stepNo = run.steps > 1 && run.phase !== 'close' ? ` ${(run.step || 0) + 1}/${run.steps}` : '';
   if (left <= 0) {
     $('countdown').textContent = '…';
-    $('countLabel').textContent = run.phase === 'close' ? '닫는 중' : '클릭 중';
+    $('countLabel').textContent = run.phase === 'close' ? '닫는 중' : '클릭 중' + stepNo;
     bar.style.strokeDashoffset = 0;
     return;
   }
   $('countdown').textContent = Math.ceil(left / 1000);
-  $('countLabel').textContent = run.phase === 'close' ? '초 뒤 닫기' : '초 뒤 클릭';
+  $('countLabel').textContent = run.phase === 'close' ? '초 뒤 닫기' : '초 뒤 클릭' + stepNo;
   const total = run.waitMs || left;
   bar.style.strokeDashoffset = (left / total) * 100;
 }
@@ -103,6 +130,7 @@ $('pick').addEventListener('click', async () => {
 });
 
 $('clearTarget').addEventListener('click', async () => {
+  await chrome.storage.local.set({ targets: [] });
   await chrome.storage.local.remove('target');
 });
 
@@ -121,7 +149,7 @@ for (const f of FIELDS) $(f).addEventListener('change', saveSettings);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  if (changes.target) renderTarget(changes.target.newValue);
+  if (changes.targets) renderTargets(changes.targets.newValue);
   if (changes.run) renderRun(changes.run.newValue);
 });
 
