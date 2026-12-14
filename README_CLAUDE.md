@@ -17,6 +17,7 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 | popup.html / popup.js / popup.css | 팝업: 단계 목록·추가·삭제, 설정, 진행 링 |
 | picker.js | 페이지에 주입해 클릭 위치(선택자+좌표) 고르기 |
 | test/macro.test.js | node:test 로 background·popup 을 vm 에서 돌리는 테스트 |
+| .github/workflows/ci.yml | push·PR 마다 테스트 실행 |
 | .github/workflows/release.yml | 수동 실행 릴리스: manifest 버전으로 태그·zip |
 | README.md / README_KO.md | 설치·사용 설명 |
 
@@ -32,8 +33,10 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 ## 주의사항
 - 테스트: `node --test test/macro.test.js` (폴더 `test/` 로 주면 실패함, 파일을 지정).
 - 실제 브라우저 확인: Playwright `launchPersistentContext` + `--headless=new` + `--load-extension` 이어야 서비스 워커가 뜬다.
-- 릴리스: manifest version 을 올린 뒤 Actions 의 Release 를 수동 실행. 같은 태그가 있으면 실패한다.
+- 릴리스: manifest version 을 올린 뒤 Actions 의 Release 를 수동 실행. 같은 태그가 있으면 실패한다. 테스트가 실패해도 릴리스는 실패한다(zip 만들기 전에 실행).
 
 ## 세션 기록
+
+- [[macromium-2026-12-15-1-ci]] — CI 워크플로 추가, 릴리스 전 테스트 단계 추가
 
 - [[macromium-2026-12-14-1-handoff]] — 여러 클릭 단계·탭 1개 실행 추가, 검토 수정, v1.3.0 머지·배포 #2026-12
