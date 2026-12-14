@@ -1,0 +1,39 @@
+# macromium
+
+> 최종 갱신: 2026-12-14
+
+## 무엇을 하는 프로젝트인가
+Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로 돌며 지정한 위치들을 클릭하고 탭을 닫는다. 마지막 탭은 클릭만 하고 남긴다.
+
+## 현재 상태
+- v1.3.0 배포 완료(2026-12-14, PR #5 머지, 릴리스 zip 확인). 한 탭에서 여러 단계 클릭, 탭 1개만 있어도 실행.
+- v1.2.0: 마지막 탭도 클릭(닫지 않음), 첫 클릭 전 대기.
+
+## 파일
+| 파일 | 역할 |
+|---|---|
+| manifest.json | 확장 설정, 버전(릴리스 태그 기준) |
+| background.js | 서비스 워커: 실행 상태(storage 'run'), 탭 순회, 단계 클릭, 닫기, 배지 |
+| popup.html / popup.js / popup.css | 팝업: 단계 목록·추가·삭제, 설정, 진행 링 |
+| picker.js | 페이지에 주입해 클릭 위치(선택자+좌표) 고르기 |
+| test/macro.test.js | node:test 로 background·popup 을 vm 에서 돌리는 테스트 |
+| .github/workflows/release.yml | 수동 실행 릴리스: manifest 버전으로 태그·zip |
+| README.md / README_KO.md | 설치·사용 설명 |
+
+## 확정된 결정
+- 클릭 단계는 storage `targets` 배열. 예전 단일 `target` 은 1단계로 읽는다.
+- 실행은 시작 시점의 단계 목록을 `run.targets` 에 복사해 쓴다(실행 중 편집이 그 실행을 깨지 않도록).
+- 2단계부터 executeScript 가 끊기면(페이지 이동 중) 로딩을 기다려 최대 4번 다시 시도.
+- 마지막 탭은 닫지 않는다. 창에 탭 1개면 절대 닫지 않는 안전장치 유지.
+
+## 다음에 할 일
+- 요청 없음. 단계별 대기 시간(단계마다 다르게)은 필요하면 추가 후보.
+
+## 주의사항
+- 테스트: `node --test test/macro.test.js` (폴더 `test/` 로 주면 실패함, 파일을 지정).
+- 실제 브라우저 확인: Playwright `launchPersistentContext` + `--headless=new` + `--load-extension` 이어야 서비스 워커가 뜬다.
+- 릴리스: manifest version 을 올린 뒤 Actions 의 Release 를 수동 실행. 같은 태그가 있으면 실패한다.
+
+## 세션 기록
+
+- [[macromium-2026-12-14-1-handoff]] — 여러 클릭 단계·탭 1개 실행 추가, 검토 수정, v1.3.0 머지·배포 #2026-12
