@@ -15,7 +15,7 @@ hub: "[[gbrain-notes/bossard/project-logs/macromium/AI_CASE_LOG.md|AI_CASE_LOG]]
 pair: "[[macromium-2026-12-14-1-handoff]]"
 prev: ""
 next: ""
-gbrain: "미전송"
+gbrain: "전송됨"
 ---
 
 # 2026-12-14 — 여러 클릭 단계·탭 1개 실행 추가, 검토 수정, v1.3.0 머지·배포
