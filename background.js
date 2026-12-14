@@ -129,7 +129,7 @@ chrome.runtime.onStartup.addListener(async () => {
 async function start(windowId, activeTabId) {
   const settings = await getSettings();
   const targets = await getTargets();
-  if (!targets.length) return { ok: false, error: '먼저 [단계 추가]로 클릭할 위치를 선택하세요.' };
+  if (!targets.length) return { ok: false, error: '먼저 [위치 지정]으로 클릭할 위치를 선택하세요.' };
 
   const tabs = (await chrome.tabs.query({ windowId })).sort((a, b) => a.index - b.index);
   if (!tabs.length) return { ok: false, error: '탭이 없습니다.' };
@@ -152,6 +152,7 @@ async function start(windowId, activeTabId) {
     index: 0,
     step: 0,         // 지금 탭에서 몇 번째 클릭 단계인지 (0부터)
     steps: targets.length,
+    targets,         // 시작 시점의 단계 목록 (실행 중 목록을 바꿔도 이번 실행에는 영향 없음)
     phase: 'click', // 'click' → (afterClick 대기) → 'close' → (delay 대기) → 다음 탭 'click'
     // 마지막 탭은 click 뒤 닫지 않고 끝낸다. 첫 click 전 대기는 initialDelaySec.
     done: 0,
@@ -246,7 +247,7 @@ async function advance(run, settings) {
 
 async function doClick(run) {
   const settings = await getSettings();
-  const targets = await getTargets();
+  const targets = run.targets || (await getTargets());
   const step = run.step || 0;
   const target = targets[step];
   const tabId = run.queue[run.index];
@@ -268,16 +269,25 @@ async function doClick(run) {
   await new Promise((r) => setTimeout(r, 300));
   if (!(await isStillRunning(run))) return;
 
+  // 2단계부터는 앞 단계 클릭으로 페이지가 바뀌는 중일 수 있어, 스크립트가 끊기면 로딩을 기다렸다 다시 시도
+  const tries = step > 0 ? 4 : 1;
   let result;
-  try {
-    const [res] = await chrome.scripting.executeScript({
-      target: { tabId },
-      func: clickInPage,
-      args: [target, settings.clickMode, settings.coordFallback, settings.findTimeoutSec * 1000]
-    });
-    result = res && res.result ? res.result : { ok: false, reason: '스크립트 결과 없음' };
-  } catch (e) {
-    result = { ok: false, reason: '스크립트 실행 불가 (' + (e.message || e) + ')' };
+  for (let i = 0; i < tries; i++) {
+    try {
+      const [res] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: clickInPage,
+        args: [target, settings.clickMode, settings.coordFallback, settings.findTimeoutSec * 1000]
+      });
+      result = res && res.result ? res.result : { ok: false, reason: '스크립트 결과 없음' };
+      break;
+    } catch (e) {
+      result = { ok: false, reason: '스크립트 실행 불가 (' + (e.message || e) + ')' };
+      if (i + 1 >= tries || !(await tabExists(tabId))) break;
+      await new Promise((r) => setTimeout(r, 500));
+      await waitForComplete(tabId, 30000);
+      if (!(await isStillRunning(run))) return;
+    }
   }
 
   run = (await getRun()) || run; // 실행 중 중지되었는지 확인

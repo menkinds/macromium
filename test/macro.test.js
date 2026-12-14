@@ -43,7 +43,7 @@ function baseSettings(over = {}) {
   };
 }
 
-function loadBackground({ tabs, settings, target = TARGET, targets, instant = true, notFound = [] }) {
+function loadBackground({ tabs, settings, target = TARGET, targets, instant = true, notFound = [], throwOnce = [] }) {
   const store = { settings, target, targets, run: null };
   const clicked = [];
   const clickedSteps = [];
@@ -118,6 +118,8 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
     scripting: {
       async executeScript(details) {
         const sel = details.args && details.args[0] && details.args[0].selector;
+        const t = throwOnce.indexOf(sel);
+        if (t >= 0) { throwOnce.splice(t, 1); throw new Error('Frame was removed'); }
         if (notFound.includes(sel)) return [{ result: { ok: false, reason: 'missing' } }];
         clicked.push(details.target.tabId);
         clickedSteps.push(details.target.tabId + ':' + sel);
@@ -518,6 +520,35 @@ serial('a missing later step with skip keeps that tab and moves on', async () =>
     assert.deepEqual(env.clickedSteps, ['1:#a', '2:#a', '3:#a']);
     assert.deepEqual(env.removed, []);
     assert.equal(env.store.run.skipped, 3);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('editing the step list mid-run does not change the running steps', async () => {
+  const tabs = makeTabs(3);
+  const targets = [{ selector: '#a' }, { selector: '#b' }];
+  const env = loadBackground({ tabs, targets, target: null, settings: baseSettings() });
+  try {
+    await env.context.start(1, 1);
+    env.store.targets = [{ selector: '#x' }];
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'edited run did not finish');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:#b', '2:#a', '2:#b', '3:#a', '3:#b']);
+    assert.deepEqual(env.removed, [1, 2]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('a later step retries when the page was navigating', async () => {
+  const tabs = makeTabs(2);
+  const targets = [{ selector: '#a' }, { selector: '#b' }];
+  const env = loadBackground({ tabs, targets, target: null, throwOnce: ['#b'], settings: baseSettings() });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'retry run did not finish');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:#b', '2:#a', '2:#b']);
+    assert.deepEqual(env.removed, [1]);
   } finally {
     env.cleanup();
   }
