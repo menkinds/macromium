@@ -43,7 +43,7 @@ function baseSettings(over = {}) {
   };
 }
 
-function loadBackground({ tabs, settings, target = TARGET, targets, instant = true, notFound = [], throwOnce = [] }) {
+function loadBackground({ tabs, settings, target = TARGET, targets, instant = true, notFound = [], throwOnce = [], notFoundTabs = [], onClick = null }) {
   const store = { settings, target, targets, run: null };
   const clicked = [];
   const clickedSteps = [];
@@ -120,6 +120,8 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
         const sel = details.args && details.args[0] && details.args[0].selector;
         const t = throwOnce.indexOf(sel);
         if (t >= 0) { throwOnce.splice(t, 1); throw new Error('Frame was removed'); }
+        if (notFoundTabs.includes(details.target.tabId)) return [{ result: { ok: false, reason: 'missing' } }];
+        if (onClick) onClick(details.target.tabId, removed);
         if (notFound.includes(sel)) return [{ result: { ok: false, reason: 'missing' } }];
         clicked.push(details.target.tabId);
         clickedSteps.push(details.target.tabId + ':' + sel);
@@ -520,6 +522,42 @@ serial('a missing later step with skip keeps that tab and moves on', async () =>
     assert.deepEqual(env.clickedSteps, ['1:#a', '2:#a', '3:#a']);
     assert.deepEqual(env.removed, []);
     assert.equal(env.store.run.skipped, 3);
+    assert.equal(env.store.run.done, 3);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('a tab whose target is missing is skipped but counted as done', async () => {
+  const tabs = makeTabs(3);
+  const env = loadBackground({
+    tabs, notFoundTabs: [2],
+    settings: baseSettings({ onNotFound: 'skip', initialDelaySec: 0 })
+  });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'skip run did not finish');
+    assert.equal(env.store.run.done, env.store.run.total);
+    assert.equal(env.store.run.skipped, 1);
+    assert.equal(env.removed.includes(2), false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('a tab that is already closed is skipped but counted as done', async () => {
+  const tabs = makeTabs(3);
+  const env = loadBackground({
+    tabs,
+    onClick: (id, removed) => { if (id === 1) removed.push(2); },
+    settings: baseSettings({ onNotFound: 'skip', initialDelaySec: 0 })
+  });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'closed-tab run did not finish');
+    assert.equal(env.store.run.done, env.store.run.total);
+    assert.equal(env.store.run.skipped, 1);
+    assert.deepEqual(env.clicked, [1, 3]);
   } finally {
     env.cleanup();
   }

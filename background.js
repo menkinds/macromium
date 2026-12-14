@@ -187,7 +187,7 @@ async function finish(run) {
   run.running = false;
   run.nextAt = 0;
   const closed = run.closed || 0;
-  await log(run, `완료: ${run.done}/${run.total} 처리, ${closed}개 닫음` + (run.skipped ? `, ${run.skipped}개 건너뜀` : '') + ' (마지막 탭은 닫지 않음)');
+  await log(run, `완료: ${run.done}/${run.total} 처리 (건너뜀 ${run.skipped || 0}), ${closed}개 닫음` + ' (마지막 탭은 닫지 않음)');
 }
 
 // ---------- 한 단계 실행 ----------
@@ -259,6 +259,7 @@ async function doClick(run) {
   if (!tab) {
     await log(run, `탭 ${no}: 이미 닫혀 있어 건너뜁니다.`);
     run.skipped += 1;
+    run.done += 1;
     return advance(run, { ...settings, delaySec: 0 });
   }
 
@@ -297,6 +298,7 @@ async function doClick(run) {
   if (!result.ok) {
     if (settings.onNotFound === 'skip') {
       run.skipped += 1;
+      run.done += 1;
       await log(run, `${label} "${title}": 대상 못 찾음 (${result.reason}) → 건너뜀 (탭 유지)`);
       return advance(run, settings);
     }

@@ -93,9 +93,9 @@ function renderCountdown() {
   const run = currentRun;
   const bar = $('ringBar');
   if (!run || !run.running) {
-    $('countdown').textContent = run && run.total && run.done === run.total ? '✓' : '–';
+    $('countdown').textContent = run && run.total && run.done >= run.total ? '✓' : '–';
     $('countLabel').textContent = run && !run.running && run.total ? '멈춤' : '대기 중';
-    if (run && run.total && run.done === run.total) $('countLabel').textContent = '완료';
+    if (run && run.total && run.done >= run.total) $('countLabel').textContent = '완료';
     bar.style.strokeDashoffset = 100;
     return;
   }
