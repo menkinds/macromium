@@ -6,6 +6,7 @@ const DEFAULT_SETTINGS = {
   initialDelaySec: 0,   // 시작 후 첫 클릭 전에만 기다리는 시간
   delaySec: 5,          // 단계(탭) 사이 대기 시간
   afterClickSec: 1,     // 클릭 후 닫기 전 대기 시간
+  stepDelaySec: 1,      // 한 탭 안에서 클릭 단계 사이 대기 시간
   order: 'current',     // 'current' = 현재 탭부터 오른쪽으로 / 'first' = 맨 왼쪽 탭부터
   clickMode: 'element', // 'element' | 'coords'
   coordFallback: true,  // 요소 모드에서 요소를 못 찾으면 좌표로 클릭
@@ -29,6 +30,12 @@ let badgeNextAt = 0;
 async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
   return { ...DEFAULT_SETTINGS, ...(settings || {}) };
+}
+// 클릭 단계 목록. 예전 버전의 단일 'target' 도 1단계로 읽습니다.
+async function getTargets() {
+  const { targets, target } = await chrome.storage.local.get(['targets', 'target']);
+  if (Array.isArray(targets)) return targets;
+  return target ? [target] : [];
 }
 async function getRun() {
   const { run } = await chrome.storage.local.get('run');
@@ -121,11 +128,11 @@ chrome.runtime.onStartup.addListener(async () => {
 // ---------- 시작/중지 ----------
 async function start(windowId, activeTabId) {
   const settings = await getSettings();
-  const { target } = await chrome.storage.local.get('target');
-  if (!target) return { ok: false, error: '먼저 [위치 지정]으로 클릭할 위치를 선택하세요.' };
+  const targets = await getTargets();
+  if (!targets.length) return { ok: false, error: '먼저 [단계 추가]로 클릭할 위치를 선택하세요.' };
 
   const tabs = (await chrome.tabs.query({ windowId })).sort((a, b) => a.index - b.index);
-  if (tabs.length < 2) return { ok: false, error: '탭이 2개 이상 있어야 합니다. (마지막 탭은 닫지 않습니다)' };
+  if (!tabs.length) return { ok: false, error: '탭이 없습니다.' };
 
   let ordered = tabs;
   if (settings.order === 'current') {
@@ -143,6 +150,8 @@ async function start(windowId, activeTabId) {
     queue,
     keepTabId,
     index: 0,
+    step: 0,         // 지금 탭에서 몇 번째 클릭 단계인지 (0부터)
+    steps: targets.length,
     phase: 'click', // 'click' → (afterClick 대기) → 'close' → (delay 대기) → 다음 탭 'click'
     // 마지막 탭은 click 뒤 닫지 않고 끝낸다. 첫 click 전 대기는 initialDelaySec.
     done: 0,
@@ -153,7 +162,7 @@ async function start(windowId, activeTabId) {
     startedAt: Date.now(),
     log: []
   };
-  await log(run, `시작: 탭 ${queue.length}개 모두 클릭, ${queue.length - 1}개 닫기 예정 (마지막 탭은 클릭 후 유지)`);
+  await log(run, `시작: 탭 ${queue.length}개 × ${targets.length}단계 클릭, ${queue.length - 1}개 닫기 예정 (마지막 탭은 클릭 후 유지)`);
   await schedule(run, secondsToMs(settings.initialDelaySec));
   return { ok: true };
 }
@@ -229,6 +238,7 @@ async function waitForComplete(tabId, timeoutMs) {
 
 async function advance(run, settings) {
   run.index += 1;
+  run.step = 0;
   run.phase = 'click';
   if (run.index >= run.queue.length) return finish(run);
   await schedule(run, secondsToMs(settings.delaySec));
@@ -236,9 +246,13 @@ async function advance(run, settings) {
 
 async function doClick(run) {
   const settings = await getSettings();
-  const { target } = await chrome.storage.local.get('target');
+  const targets = await getTargets();
+  const step = run.step || 0;
+  const target = targets[step];
   const tabId = run.queue[run.index];
+  const steps = targets.length;
   const no = run.index + 1;
+  const label = steps > 1 ? `탭 ${no} 단계 ${step + 1}/${steps}` : `탭 ${no}`;
 
   const tab = await tabExists(tabId);
   if (!tab) {
@@ -273,18 +287,25 @@ async function doClick(run) {
   if (!result.ok) {
     if (settings.onNotFound === 'skip') {
       run.skipped += 1;
-      await log(run, `탭 ${no} "${title}": 대상 못 찾음 (${result.reason}) → 건너뜀 (탭 유지)`);
+      await log(run, `${label} "${title}": 대상 못 찾음 (${result.reason}) → 건너뜀 (탭 유지)`);
       return advance(run, settings);
     }
     run.running = false;
     clearTimers();
     await chrome.alarms.clear(ALARM);
-    await log(run, `탭 ${no} "${title}": 대상 못 찾음 (${result.reason}) → 중지`);
+    await log(run, `${label} "${title}": 대상 못 찾음 (${result.reason}) → 중지`);
     return;
   }
 
+  if (step + 1 < steps) {
+    // 같은 탭의 다음 클릭 단계
+    await log(run, `${label} "${title}": 클릭 완료 (${result.method})`);
+    run.step = step + 1;
+    return schedule(run, secondsToMs(settings.stepDelaySec));
+  }
+
   const isLast = run.index === run.queue.length - 1;
-  await log(run, `탭 ${no} "${title}": 클릭 완료 (${result.method})` + (isLast ? ' — 마지막 탭이라 닫지 않음' : ''));
+  await log(run, `${label} "${title}": 클릭 완료 (${result.method})` + (isLast ? ' — 마지막 탭이라 닫지 않음' : ''));
   if (isLast) {
     run.done += 1;
     return finish(run);
@@ -416,7 +437,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await stop();
       sendResponse({ ok: true });
     } else if (msg.type === 'pickResult') {
-      await chrome.storage.local.set({ target: msg.target });
+      // 고른 위치를 다음 단계로 추가
+      const targets = (await getTargets()).concat(msg.target);
+      await chrome.storage.local.set({ targets });
+      await chrome.storage.local.remove('target');
       sendResponse({ ok: true });
     } else {
       sendResponse({ ok: false });
