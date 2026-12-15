@@ -163,7 +163,8 @@ async function start(windowId, activeTabId) {
     skipped: 0,
     total: queue.length,
     nextAt: 0,
-    startedAt: Date.now(),
+    // 직전 실행과 같은 밀리초에 시작해도 startedAt 이 겹치지 않게 함 (setRun 의 중지 보호가 새 실행을 끄지 않도록)
+    startedAt: current && current.startedAt >= Date.now() ? current.startedAt + 1 : Date.now(),
     log: []
   };
   await log(run, `시작: 탭 ${queue.length}개 × ${targets.length}단계 클릭, ${queue.length - 1}개 닫기 예정 (마지막 탭은 클릭 후 유지)`);
