@@ -19,7 +19,7 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 | test/macro.test.js | node:test 로 background·popup 을 vm 에서 돌리는 테스트 |
 | .github/workflows/ci.yml | push·PR 마다 테스트 실행 |
 | .github/workflows/release.yml | 수동 실행 릴리스: manifest 버전으로 태그·zip |
-| README.md / README_KO.md | 설치·사용 설명 |
+| README.md / README_KO.md | 설치·사용 설명. 설치 링크는 releases/latest 페이지(릴리스마다 고칠 필요 없음) |
 
 ## 확정된 결정
 - 클릭 단계는 storage `targets` 배열. 예전 단일 `target` 은 1단계로 읽는다.
@@ -39,6 +39,8 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 - 릴리스: manifest version 을 올린 뒤 Actions 의 Release 를 수동 실행. 같은 태그가 있으면 실패한다. 테스트가 실패해도 릴리스는 실패한다(zip 만들기 전에 실행).
 
 ## 세션 기록
+
+- [[macromium-2026-12-15-5-latest-link]] — README 설치 링크를 releases/latest 로 변경(버전 고정 링크 제거)
 
 - [[macromium-2026-12-15-4-startedat-unique]] — start·stop·start 가 같은 ms 일 때 새 실행이 꺼지던 문제 수정
 
