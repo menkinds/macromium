@@ -27,6 +27,7 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 - 2단계부터 executeScript 가 끊기면(페이지 이동 중) 로딩을 기다려 최대 4번 다시 시도.
 - 건너뛴 탭(대상 없음·이미 닫힘)도 `run.done` 에 센다. `run.skipped` 는 따로 유지. 건너뛴 탭은 열어 둔다.
 - 실행 중(`run.running`)에 start 가 오면 거부하고 기존 실행을 건드리지 않는다.
+- 새 실행의 `startedAt` 은 직전 실행보다 항상 커야 한다(같은 ms 면 +1). 같으면 setRun 의 중지 보호가 새 실행을 꺼 버린다.
 - 마지막 탭은 닫지 않는다. 창에 탭 1개면 절대 닫지 않는 안전장치 유지.
 
 ## 다음에 할 일
@@ -38,6 +39,8 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 - 릴리스: manifest version 을 올린 뒤 Actions 의 Release 를 수동 실행. 같은 태그가 있으면 실패한다. 테스트가 실패해도 릴리스는 실패한다(zip 만들기 전에 실행).
 
 ## 세션 기록
+
+- [[macromium-2026-12-15-4-startedat-unique]] — start·stop·start 가 같은 ms 일 때 새 실행이 꺼지던 문제 수정
 
 - [[macromium-2026-12-15-3-no-double-start]] — 실행 중 두 번째 start 거부(덮어쓰기 방지)
 
