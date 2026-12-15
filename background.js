@@ -127,6 +127,9 @@ chrome.runtime.onStartup.addListener(async () => {
 
 // ---------- 시작/중지 ----------
 async function start(windowId, activeTabId) {
+  const current = await getRun();
+  if (current && current.running) return { ok: false, error: '이미 실행 중입니다. 먼저 중지하세요.' };
+
   const settings = await getSettings();
   const targets = await getTargets();
   if (!targets.length) return { ok: false, error: '먼저 [위치 지정]으로 클릭할 위치를 선택하세요.' };

@@ -602,6 +602,36 @@ serial('start fails without any click step', async () => {
   }
 });
 
+serial('a second start while running is refused and keeps the run', async () => {
+  const env = loadBackground({ tabs: makeTabs(3), settings: baseSettings(), instant: false });
+  try {
+    const first = await env.context.start(1, 1);
+    assert.equal(first.ok, true);
+    const startedAt = env.store.run.startedAt;
+    const second = await env.context.start(1, 1);
+    assert.equal(second.ok, false);
+    assert.equal(second.error, '이미 실행 중입니다. 먼저 중지하세요.');
+    assert.equal(env.store.run.running, true);
+    assert.equal(env.store.run.startedAt, startedAt);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('start works again after stop', async () => {
+  const env = loadBackground({ tabs: makeTabs(3), settings: baseSettings(), instant: false });
+  try {
+    assert.equal((await env.context.start(1, 1)).ok, true);
+    await env.context.stop();
+    assert.equal(env.store.run.running, false);
+    const again = await env.context.start(1, 1);
+    assert.equal(again.ok, true);
+    assert.equal(env.store.run.running, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
 test('macro behavior', async (t) => {
   for (const item of cases) await t.test(item.name, item.fn);
 });
