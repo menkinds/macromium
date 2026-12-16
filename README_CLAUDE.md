@@ -42,16 +42,17 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 
 ## 세션 기록
 
-- [[macromium-2026-12-16-1-step-types]] — 단계 순서 변경, 키 입력·새로고침 단계 추가, v1.4.0
+- [[macromium-2026-12-16-1-handoff]] — 단계 순서 변경(↑↓), 키 입력·새로고침 단계 추가, v1.4.0 릴리스 #2026-12
+- [[macromium-2026-12-16-1-step-types]] — 단계 순서 변경, 키 입력·새로고침 단계 추가, v1.4.0 #2026-12
 
-- [[macromium-2026-12-15-5-latest-link]] — README 설치 링크를 releases/latest 로 변경(버전 고정 링크 제거)
+- [[macromium-2026-12-15-5-latest-link]] — README 설치 링크를 releases/latest 로 변경(버전 고정 링크 제거) #2026-12
 
-- [[macromium-2026-12-15-4-startedat-unique]] — start·stop·start 가 같은 ms 일 때 새 실행이 꺼지던 문제 수정
+- [[macromium-2026-12-15-4-startedat-unique]] — start·stop·start 가 같은 ms 일 때 새 실행이 꺼지던 문제 수정 #2026-12
 
-- [[macromium-2026-12-15-3-no-double-start]] — 실행 중 두 번째 start 거부(덮어쓰기 방지)
+- [[macromium-2026-12-15-3-no-double-start]] — 실행 중 두 번째 start 거부(덮어쓰기 방지) #2026-12
 
-- [[macromium-2026-12-15-2-skip-done]] — 건너뛴 탭도 done 에 세어 팝업이 완료로 표시
+- [[macromium-2026-12-15-2-skip-done]] — 건너뛴 탭도 done 에 세어 팝업이 완료로 표시 #2026-12
 
-- [[macromium-2026-12-15-1-ci]] — CI 워크플로 추가, 릴리스 전 테스트 단계 추가
+- [[macromium-2026-12-15-1-ci]] — CI 워크플로 추가, 릴리스 전 테스트 단계 추가 #2026-12
 
 - [[macromium-2026-12-14-1-handoff]] — 여러 클릭 단계·탭 1개 실행 추가, 검토 수정, v1.3.0 머지·배포 #2026-12
