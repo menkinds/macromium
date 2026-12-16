@@ -45,23 +45,66 @@ function renderTargets(list) {
   box.textContent = '';
   $('pick').textContent = currentTargets.length ? '단계 추가' : '위치 지정';
   if (!currentTargets.length) {
-    box.textContent = '저장된 위치 없음 — [위치 지정]을 눌러 페이지에서 클릭할 곳을 선택하세요.';
+    box.textContent = '저장된 단계 없음 — [위치 지정]으로 클릭할 곳을 고르거나, 키·새로고침 단계를 추가하세요.';
     return;
   }
   currentTargets.forEach((t, i) => {
     const row = document.createElement('div');
     row.className = 'step';
     const text = document.createElement('span');
-    const desc = t.text ? ` "${t.text}"` : '';
-    text.textContent = `${i + 1}. ${t.selector}\n   (${t.pageX}, ${t.pageY}) <${t.tag}>${desc}`;
+    text.textContent = `${i + 1}. ${describeStep(t)}`;
+    const up = document.createElement('button');
+    up.className = 'link';
+    up.textContent = '↑';
+    up.title = `${i + 1}단계를 위로`;
+    up.disabled = i === 0;
+    up.addEventListener('click', () => moveTarget(i, -1));
+    const down = document.createElement('button');
+    down.className = 'link';
+    down.textContent = '↓';
+    down.title = `${i + 1}단계를 아래로`;
+    down.disabled = i === currentTargets.length - 1;
+    down.addEventListener('click', () => moveTarget(i, 1));
     const del = document.createElement('button');
     del.className = 'link';
     del.textContent = '삭제';
     del.title = `${i + 1}단계 삭제`;
     del.addEventListener('click', () => removeTarget(i));
-    row.append(text, del);
+    const tools = document.createElement('span');
+    tools.className = 'tools';
+    tools.append(up, down, del);
+    row.append(text, tools);
     box.appendChild(row);
   });
+}
+
+function comboName(k) {
+  const key = k.key.length === 1 ? k.key.toUpperCase() : k.key === ' ' ? 'Space' : k.key;
+  return [k.ctrl && 'Ctrl', k.alt && 'Alt', k.shift && 'Shift', k.meta && 'Meta', key].filter(Boolean).join('+');
+}
+
+function describeStep(t) {
+  if (t.type === 'reload') return '새로고침';
+  if (t.type === 'key') return '키 ' + comboName(t);
+  const desc = t.text ? ` "${t.text}"` : '';
+  return `클릭 ${t.selector}\n   (${t.pageX}, ${t.pageY}) <${t.tag}>${desc}`;
+}
+
+async function saveTargets(targets) {
+  await chrome.storage.local.set({ targets });
+  await chrome.storage.local.remove('target');
+}
+
+async function moveTarget(i, dir) {
+  const j = i + dir;
+  if (j < 0 || j >= currentTargets.length) return;
+  const targets = currentTargets.slice();
+  [targets[i], targets[j]] = [targets[j], targets[i]];
+  await saveTargets(targets);
+}
+
+async function addStep(step) {
+  await saveTargets(currentTargets.concat(step));
 }
 
 async function removeTarget(i) {
@@ -128,6 +171,24 @@ $('pick').addEventListener('click', async () => {
     showError('이 페이지에서는 위치를 지정할 수 없습니다. (' + (e.message || e) + ')');
   }
 });
+
+// 키 입력칸: 누른 조합을 기억해 두었다가 [키 추가]로 단계에 넣음
+let pendingKey = null;
+$('keyCombo').addEventListener('keydown', (e) => {
+  e.preventDefault();
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+  pendingKey = { type: 'key', key: e.key, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey };
+  $('keyCombo').value = comboName(pendingKey);
+});
+
+$('addKey').addEventListener('click', async () => {
+  if (!pendingKey) { showError('키 입력칸을 누르고 보낼 키를 눌러 주세요.'); return; }
+  await addStep(pendingKey);
+  pendingKey = null;
+  $('keyCombo').value = '';
+});
+
+$('addReload').addEventListener('click', () => addStep({ type: 'reload' }));
 
 $('clearTarget').addEventListener('click', async () => {
   await chrome.storage.local.set({ targets: [] });
