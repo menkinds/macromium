@@ -34,7 +34,7 @@ jobs:
           VERSION=$(jq -r .version manifest.json)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           mkdir -p build/macromium/icons
-          cp manifest.json background.js picker.js popup.html popup.css popup.js README_KO.md build/macromium/
+          cp manifest.json background.js picker.js popup.html popup.css popup.js manage.html manage.css manage.js README_KO.md build/macromium/
           cp icons/icon16.png icons/icon48.png icons/icon128.png icons/yuzu.svg build/macromium/icons/
           (cd build && zip -r "../macromium-v$VERSION.zip" macromium)
           unzip -l "macromium-v$VERSION.zip"

@@ -50,6 +50,7 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
   const removed = [];
   const windowsRemoved = [];
   const reloaded = [];
+  const modes = [];
   const waits = [];
   let lastSig = '';
   const intervals = new Set();
@@ -127,6 +128,7 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
         if (onClick) onClick(details.target.tabId, removed);
         if (notFound.includes(sel)) return [{ result: { ok: false, reason: 'missing' } }];
         clicked.push(details.target.tabId);
+        modes.push(details.args[1]);
         clickedSteps.push(details.target.tabId + ':' + sel);
         return [{ result: { ok: true, method: 'test' } }];
       }
@@ -145,7 +147,7 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
   vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
 
   return {
-    context, store, clicked, clickedSteps, removed, windowsRemoved, reloaded, waits,
+    context, store, clicked, clickedSteps, removed, windowsRemoved, reloaded, modes, waits,
     cleanup() {
       timerApi.cleanup();
       for (const id of timeouts) realClearTimeout(id);
@@ -278,10 +280,10 @@ function loadPopup(settings) {
       appendChild() {}
     };
   }
-  for (const id of ['delaySec', 'afterClickSec', 'findTimeoutSec', 'initialDelaySec', 'stepDelaySec']) make(id, 'number');
+  for (const id of ['delaySec', 'afterClickSec', 'findTimeoutSec', 'initialDelaySec', 'stepDelaySec', 'waitSec']) make(id, 'number');
   for (const id of ['order', 'clickMode', 'onNotFound']) make(id, 'select');
   make('coordFallback', 'checkbox');
-  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'clearTarget', 'keyCombo', 'addKey', 'addReload']) {
+  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'clearTarget', 'keyCombo', 'addKey', 'addReload', 'addWait', 'openFiles']) {
     make(id, 'text');
   }
 
@@ -690,6 +692,77 @@ serial('popup adds key and reload steps', async () => {
   } finally {
     env.cleanup();
   }
+});
+
+serial('a wait step replaces the between-step delay with its own seconds', async () => {
+  const tabs = makeTabs(2);
+  const targets = [{ selector: '#a' }, { type: 'wait', sec: 3 }, { selector: '#b' }, { type: 'wait', sec: 4 }];
+  const env = loadBackground({
+    tabs, targets, target: null,
+    settings: baseSettings({ stepDelaySec: 1, afterClickSec: 2, delaySec: 5 })
+  });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'wait run did not finish');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:#b', '2:#a', '2:#b']);
+    assert.deepEqual(env.waits.slice(0, 6).map((w) => w.phase + ':' + w.waitMs), [
+      'click:0', 'click:0', 'click:3000', 'click:0', 'close:4000', 'click:5000'
+    ]);
+    assert.deepEqual(env.removed, [1]);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('a step can click by coordinates while the default is element', async () => {
+  const targets = [{ selector: '#a' }, { selector: '#b', mode: 'coords', pageX: 5, pageY: 6 }];
+  const env = loadBackground({ tabs: makeTabs(1), targets, target: null, settings: baseSettings({ clickMode: 'element' }) });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'coords run did not finish');
+    assert.deepEqual(env.modes, ['element', 'coords']);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('popup adds a wait step and toggles a click step to coordinates', async () => {
+  const env = loadPopup({});
+  try {
+    env.context.renderTargets([{ selector: '#a', pageX: 1, pageY: 2 }]);
+    env.elements.waitSec.value = '2.5';
+    await env.elements.addWait.listeners.click();
+    assert.deepEqual(JSON.parse(JSON.stringify(env.store.targets[1])), { type: 'wait', sec: 2.5 });
+    env.context.renderTargets(env.store.targets);
+    await env.context.toggleMode(0);
+    assert.equal(env.store.targets[0].mode, 'coords');
+    env.context.renderTargets(env.store.targets);
+    await env.context.toggleMode(0);
+    assert.equal(env.store.targets[0].mode, 'element');
+    const before = env.store.targets.length;
+    env.elements.waitSec.value = '0';
+    await env.elements.addWait.listeners.click();
+    assert.equal(env.store.targets.length, before);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('settings file round-trips and rejects foreign files', async () => {
+  const ctx = { document: { getElementById: () => ({ addEventListener() {}, textContent: '' }) },
+    chrome: { storage: { local: { async get() { return {}; } } } },
+    indexedDB: { open() { return {}; } }, window: {}, Date, JSON, Array, String, Error, Promise, console };
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'manage.js'), 'utf8'), ctx, { filename: 'manage.js' });
+  const text = JSON.stringify(ctx.buildConfig({ delaySec: 3 }, [{ type: 'wait', sec: 1 }]));
+  const cfg = ctx.parseConfig(text);
+  assert.equal(cfg.settings.delaySec, 3);
+  assert.equal(cfg.targets[0].type, 'wait');
+  assert.throws(() => ctx.parseConfig('{"a":1}'), /설정 파일이 아닙니다/);
+  assert.throws(() => ctx.parseConfig('nope'), /JSON/);
+  assert.equal(ctx.safeFileName(' 주문/확인 '), '주문_확인.json');
+  assert.equal(ctx.safeFileName('a.json'), 'a.json');
+  assert.equal(ctx.safeFileName('  '), '');
 });
 
 test('macro behavior', async (t) => {

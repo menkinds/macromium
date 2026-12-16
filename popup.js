@@ -21,6 +21,7 @@ async function loadAll() {
     if (el.type === 'checkbox') el.checked = !!s[f];
     else el.value = s[f];
   }
+  defaultMode = s.clickMode;
   renderTargets(Array.isArray(targets) ? targets : (target ? [target] : []));
   renderRun(run);
 }
@@ -43,39 +44,75 @@ function renderTargets(list) {
   currentTargets = list || [];
   const box = $('target');
   box.textContent = '';
-  $('pick').textContent = currentTargets.length ? '단계 추가' : '위치 지정';
   if (!currentTargets.length) {
-    box.textContent = '저장된 단계 없음 — [위치 지정]으로 클릭할 곳을 고르거나, 키·새로고침 단계를 추가하세요.';
+    box.textContent = '단계가 없습니다. 아래에서 클릭 위치·대기·키·새로고침을 추가하세요.';
+    box.classList.add('empty');
     return;
   }
+  box.classList.remove('empty');
   currentTargets.forEach((t, i) => {
     const row = document.createElement('div');
     row.className = 'step';
-    const text = document.createElement('span');
-    text.textContent = `${i + 1}. ${describeStep(t)}`;
-    const up = document.createElement('button');
-    up.className = 'link';
-    up.textContent = '↑';
-    up.title = `${i + 1}단계를 위로`;
-    up.disabled = i === 0;
-    up.addEventListener('click', () => moveTarget(i, -1));
-    const down = document.createElement('button');
-    down.className = 'link';
-    down.textContent = '↓';
-    down.title = `${i + 1}단계를 아래로`;
-    down.disabled = i === currentTargets.length - 1;
-    down.addEventListener('click', () => moveTarget(i, 1));
-    const del = document.createElement('button');
-    del.className = 'link';
-    del.textContent = '삭제';
-    del.title = `${i + 1}단계 삭제`;
-    del.addEventListener('click', () => removeTarget(i));
+    const no = document.createElement('span');
+    no.className = 'no';
+    no.textContent = i + 1;
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + stepKind(t);
+    badge.textContent = stepLabel(t);
+    const body = document.createElement('span');
+    body.className = 'body';
+    body.textContent = describeStep(t);
     const tools = document.createElement('span');
     tools.className = 'tools';
-    tools.append(up, down, del);
-    row.append(text, tools);
+    if (stepKind(t) === 'click') {
+      const mode = document.createElement('button');
+      mode.className = 'chip';
+      mode.textContent = effectiveMode(t) === 'coords' ? '좌표' : '요소';
+      mode.title = '요소 찾기 / 좌표 찍기 바꾸기';
+      mode.addEventListener('click', () => toggleMode(i));
+      tools.append(mode);
+    }
+    tools.append(
+      iconButton('↑', `${i + 1}단계를 위로`, i === 0, () => moveTarget(i, -1)),
+      iconButton('↓', `${i + 1}단계를 아래로`, i === currentTargets.length - 1, () => moveTarget(i, 1)),
+      iconButton('✕', `${i + 1}단계 삭제`, false, () => removeTarget(i))
+    );
+    row.append(no, badge, body, tools);
     box.appendChild(row);
   });
+}
+
+function iconButton(text, title, disabled, onClick) {
+  const b = document.createElement('button');
+  b.className = 'icon';
+  b.textContent = text;
+  b.title = title;
+  b.disabled = disabled;
+  b.addEventListener('click', onClick);
+  return b;
+}
+
+function stepKind(t) {
+  return t.type === 'reload' || t.type === 'key' || t.type === 'wait' ? t.type : 'click';
+}
+
+let defaultMode = 'element';
+function effectiveMode(t) {
+  return t.mode || defaultMode;
+}
+
+function stepLabel(t) {
+  const kind = stepKind(t);
+  if (kind === 'reload') return '새로고침';
+  if (kind === 'key') return '키';
+  if (kind === 'wait') return '대기';
+  return '클릭';
+}
+
+async function toggleMode(i) {
+  const targets = currentTargets.slice();
+  targets[i] = { ...targets[i], mode: effectiveMode(targets[i]) === 'coords' ? 'element' : 'coords' };
+  await saveTargets(targets);
 }
 
 function comboName(k) {
@@ -84,10 +121,13 @@ function comboName(k) {
 }
 
 function describeStep(t) {
-  if (t.type === 'reload') return '새로고침';
-  if (t.type === 'key') return '키 ' + comboName(t);
+  const kind = stepKind(t);
+  if (kind === 'reload') return '로딩까지 대기';
+  if (kind === 'key') return comboName(t);
+  if (kind === 'wait') return `${Number(t.sec) || 0}초 기다리기`;
+  if (effectiveMode(t) === 'coords') return `(${t.pageX}, ${t.pageY})`;
   const desc = t.text ? ` "${t.text}"` : '';
-  return `클릭 ${t.selector}\n   (${t.pageX}, ${t.pageY}) <${t.tag}>${desc}`;
+  return `${t.selector}${desc}`;
 }
 
 async function saveTargets(targets) {
@@ -190,6 +230,14 @@ $('addKey').addEventListener('click', async () => {
 
 $('addReload').addEventListener('click', () => addStep({ type: 'reload' }));
 
+$('addWait').addEventListener('click', async () => {
+  const sec = parseFloat($('waitSec').value);
+  if (!Number.isFinite(sec) || sec <= 0) { showError('대기 시간을 0보다 큰 초로 넣어 주세요.'); return; }
+  await addStep({ type: 'wait', sec });
+});
+
+$('openFiles').addEventListener('click', () => chrome.tabs.create({ url: 'manage.html' }));
+
 $('clearTarget').addEventListener('click', async () => {
   await chrome.storage.local.set({ targets: [] });
   await chrome.storage.local.remove('target');
@@ -210,6 +258,10 @@ for (const f of FIELDS) $(f).addEventListener('change', saveSettings);
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
+  if (changes.settings && changes.settings.newValue) {
+    defaultMode = changes.settings.newValue.clickMode || 'element';
+    renderTargets(currentTargets);
+  }
   if (changes.targets) renderTargets(changes.targets.newValue);
   if (changes.run) renderRun(changes.run.newValue);
 });

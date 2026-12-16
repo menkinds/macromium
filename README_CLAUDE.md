@@ -6,6 +6,7 @@
 Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로 돌며 지정한 위치들을 클릭하고 탭을 닫는다. 마지막 탭은 클릭만 하고 남긴다.
 
 ## 현재 상태
+- v1.5.0: 대기 단계(`{type:'wait', sec}`), 단계별 요소/좌표(`mode`), 설정 파일 관리 페이지(manage.html, 폴더에 .json 저장·불러오기), 팝업 버튼·글자 크기 정리.
 - v1.4.0: 단계 순서 바꾸기(↑↓), 키 입력 단계(`{type:'key'}`), 새로고침 단계(`{type:'reload'}`).
 - v1.3.0 배포 완료(2026-12-14, PR #5 머지, 릴리스 zip 확인). 한 탭에서 여러 단계 클릭, 탭 1개만 있어도 실행.
 - v1.2.0: 마지막 탭도 클릭(닫지 않음), 첫 클릭 전 대기.
@@ -16,6 +17,7 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 | manifest.json | 확장 설정, 버전(릴리스 태그 기준) |
 | background.js | 서비스 워커: 실행 상태(storage 'run'), 탭 순회, 단계 클릭, 닫기, 배지 |
 | popup.html / popup.js / popup.css | 팝업: 단계 목록·추가·삭제, 설정, 진행 링 |
+| manage.html / manage.js / manage.css | 설정 파일 관리: File System Access 로 고른 폴더에 {format:'macromium-config', settings, targets} .json 저장·불러오기. 폴더 핸들은 IndexedDB 'macromium' 에 기억 |
 | picker.js | 페이지에 주입해 클릭 위치(선택자+좌표) 고르기 |
 | test/macro.test.js | node:test 로 background·popup 을 vm 에서 돌리는 테스트 |
 | .github/workflows/ci.yml | push·PR 마다 테스트 실행 |
@@ -30,10 +32,13 @@ Chrome·Edge·웨일용 확장 프로그램(MV3). 현재 창의 탭을 차례로
 - 실행 중(`run.running`)에 start 가 오면 거부하고 기존 실행을 건드리지 않는다.
 - 새 실행의 `startedAt` 은 직전 실행보다 항상 커야 한다(같은 ms 면 +1). 같으면 setRun 의 중지 보호가 새 실행을 꺼 버린다.
 - 단계 종류: type 없음 = 클릭(예전 데이터 그대로), 'key' = 포커스된 요소에 KeyboardEvent(가짜 이벤트라 브라우저 단축키 불가, 입력칸 Enter 는 requestSubmit), 'reload' = tabs.reload 후 로딩 대기.
+- 대기 단계: 그 초가 다음 단계(또는 닫기)까지의 대기를 대신한다. 대기 단계 바로 앞 단계는 기본 대기 0.
+- 클릭 단계 `mode` 가 있으면 설정 clickMode 보다 우선.
+- 릴리스 zip 에 manage.* 포함(release.yml cp 목록). 새 파일을 만들면 그 목록에도 넣을 것.
 - 마지막 탭은 닫지 않는다. 창에 탭 1개면 절대 닫지 않는 안전장치 유지.
 
 ## 다음에 할 일
-- 요청 없음. 단계별 대기 시간(단계마다 다르게)은 필요하면 추가 후보.
+- 요청 없음.
 
 ## 주의사항
 - 테스트: `node --test test/macro.test.js` (폴더 `test/` 로 주면 실패함, 파일을 지정).

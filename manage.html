@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <title>설정 파일 관리 — 탭 클릭 후 닫기</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="manage.css">
+</head>
+<body class="page">
+  <header>
+    <img src="icons/yuzu.svg" alt="" class="logo">
+    <div>
+      <h1>설정 파일 관리</h1>
+      <p class="sub">단계 목록과 설정을 폴더 안의 .json 파일로 저장하고 불러옵니다.</p>
+    </div>
+  </header>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>폴더</h2>
+      <button id="pickFolder" class="add">폴더 선택</button>
+    </div>
+    <div id="folderName" class="folder">선택한 폴더 없음</div>
+    <button id="regrant" class="primary" hidden>폴더 다시 열기 (권한 허용)</button>
+  </section>
+
+  <section class="card">
+    <h2>지금 설정 저장</h2>
+    <div class="add-line">
+      <input id="fileName" class="grow" placeholder="파일 이름 (예: 쇼핑몰-주문확인)">
+      <button id="saveFile" class="add">저장</button>
+    </div>
+    <p class="hint">같은 이름이 있으면 덮어씁니다. 현재 단계 <b id="stepCount">0</b>개와 설정이 들어갑니다.</p>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>폴더 안 파일</h2>
+      <button id="refresh" class="link">새로 읽기</button>
+    </div>
+    <div id="files" class="steps empty">폴더를 선택하세요.</div>
+  </section>
+
+  <div id="status" class="status"></div>
+  <script src="manage.js"></script>
+</body>
+</html>
