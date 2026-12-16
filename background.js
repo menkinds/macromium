@@ -266,6 +266,13 @@ async function doClick(run) {
     run.done += 1;
     return advance(run, { ...settings, delaySec: 0 });
   }
+  const title = (tab.title || tab.url || '').slice(0, 40);
+
+  // 대기 단계: 페이지는 건드리지 않고, 다음 단계(또는 닫기)까지 지정한 시간만큼 기다림
+  if (target && target.type === 'wait') {
+    const waitMs = secondsToMs(target.sec);
+    return afterStep(run, settings, step, steps, label, title, `대기 ${Number(target.sec) || 0}초`, waitMs);
+  }
 
   // 탭 활성화 후 로딩 대기
   await chrome.tabs.update(tabId, { active: true });
@@ -289,7 +296,7 @@ async function doClick(run) {
       const [res] = await chrome.scripting.executeScript({
         target: { tabId },
         func: target && target.type === 'key' ? keyInPage : clickInPage,
-        args: [target, settings.clickMode, settings.coordFallback, settings.findTimeoutSec * 1000]
+        args: [target, target && target.mode ? target.mode : settings.clickMode, settings.coordFallback, settings.findTimeoutSec * 1000]
       });
       result = res && res.result ? res.result : { ok: false, reason: '스크립트 결과 없음' };
     } catch (e) {
@@ -305,7 +312,6 @@ async function doClick(run) {
   run = (await getRun()) || run; // 실행 중 중지되었는지 확인
   if (!run.running) return;
 
-  const title = (tab.title || tab.url || '').slice(0, 40);
   if (!result.ok) {
     if (settings.onNotFound === 'skip') {
       run.skipped += 1;
@@ -320,21 +326,29 @@ async function doClick(run) {
     return;
   }
 
+  return afterStep(run, settings, step, steps, label, title, result.method);
+}
+
+// 한 단계가 끝난 뒤: 같은 탭의 다음 단계, 또는 닫기 예약. waitMs 가 있으면(대기 단계) 기본 대기 대신 그 시간을 씀
+async function afterStep(run, settings, step, steps, label, title, method, waitMs) {
+  const custom = typeof waitMs === 'number';
   if (step + 1 < steps) {
-    // 같은 탭의 다음 클릭 단계
-    await log(run, `${label} "${title}": 완료 (${result.method})`);
+    await log(run, `${label} "${title}": 완료 (${method})`);
     run.step = step + 1;
-    return schedule(run, secondsToMs(settings.stepDelaySec));
+    const targets = run.targets || [];
+    const nextIsWait = targets[step + 1] && targets[step + 1].type === 'wait';
+    // 다음이 대기 단계면 기본 대기를 더하지 않음 (대기 단계의 초만큼만 기다리도록)
+    return schedule(run, custom ? waitMs : nextIsWait ? 0 : secondsToMs(settings.stepDelaySec));
   }
 
   const isLast = run.index === run.queue.length - 1;
-  await log(run, `${label} "${title}": 완료 (${result.method})` + (isLast ? ' — 마지막 탭이라 닫지 않음' : ''));
+  await log(run, `${label} "${title}": 완료 (${method})` + (isLast ? ' — 마지막 탭이라 닫지 않음' : ''));
   if (isLast) {
     run.done += 1;
     return finish(run);
   }
   run.phase = 'close';
-  await schedule(run, secondsToMs(settings.afterClickSec));
+  await schedule(run, custom ? waitMs : secondsToMs(settings.afterClickSec));
 }
 
 async function doClose(run) {

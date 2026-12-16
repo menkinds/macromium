@@ -38,21 +38,29 @@
 
   <section class="card">
     <div class="card-head">
-      <h2>클릭 단계</h2>
+      <h2>단계</h2>
       <button id="clearTarget" class="link" title="모든 단계 삭제">모두 지우기</button>
     </div>
-    <div id="target" class="target">저장된 위치 없음</div>
-    <button id="pick" class="secondary">위치 지정</button>
-    <div class="row add-row">
-      <input id="keyCombo" class="key-combo" placeholder="여기 누르고 키 입력" readonly>
-      <button id="addKey" class="secondary">키 추가</button>
-      <button id="addReload" class="secondary">새로고침 추가</button>
+    <div id="target" class="steps">단계 없음</div>
+    <div class="adder">
+      <button id="pick" class="add wide" title="페이지에서 클릭할 곳을 고릅니다">＋ 클릭 위치 지정</button>
+      <div class="add-line">
+        <span class="add-label">대기</span>
+        <span class="unit grow"><input type="number" id="waitSec" min="0.5" step="0.5" value="2">초</span>
+        <button id="addWait" class="add">추가</button>
+      </div>
+      <div class="add-line">
+        <span class="add-label">키</span>
+        <input id="keyCombo" class="grow" placeholder="누르고 키 입력 (예: Ctrl+K)" readonly>
+        <button id="addKey" class="add">추가</button>
+      </div>
+      <button id="addReload" class="add wide">＋ 새로고침</button>
     </div>
   </section>
 
   <section class="card">
     <h2>설정</h2>
-    <label class="field"><span>클릭 방식</span>
+    <label class="field"><span>기본 클릭 방식</span>
       <select id="clickMode">
         <option value="element">요소 (선택자)</option>
         <option value="coords">좌표 (x, y)</option>
@@ -65,10 +73,10 @@
     <label class="field"><span>탭 사이 대기</span>
       <span class="unit"><input type="number" id="delaySec" min="0" step="0.5">초</span>
     </label>
-    <label class="field"><span>클릭 단계 사이 대기</span>
+    <label class="field"><span>단계 사이 기본 대기</span>
       <span class="unit"><input type="number" id="stepDelaySec" min="0" step="0.5">초</span>
     </label>
-    <label class="field"><span>클릭 후 닫기 전 대기</span>
+    <label class="field"><span>마지막 단계 후 닫기 전 대기</span>
       <span class="unit"><input type="number" id="afterClickSec" min="0" step="0.5">초</span>
     </label>
     <label class="field"><span>요소 찾기 최대 대기</span>
@@ -87,6 +95,8 @@
       </select>
     </label>
   </section>
+
+  <button id="openFiles" class="ghost">설정 파일 관리 (폴더에 저장·불러오기)</button>
 
   <details class="card log">
     <summary>기록</summary>
