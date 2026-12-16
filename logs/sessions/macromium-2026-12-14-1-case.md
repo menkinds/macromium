@@ -14,7 +14,7 @@ tags: ["case", "macromium"]
 hub: "[[gbrain-notes/bossard/project-logs/macromium/AI_CASE_LOG.md|AI_CASE_LOG]]"
 pair: "[[macromium-2026-12-14-1-handoff]]"
 prev: ""
-next: ""
+next: "[[macromium-2026-12-16-1-case]]"
 gbrain: "전송됨"
 ---
 
@@ -36,4 +36,4 @@ gbrain: "전송됨"
 - 허브: [[gbrain-notes/bossard/project-logs/macromium/AI_CASE_LOG.md|AI_CASE_LOG]]
 - 짝: [[macromium-2026-12-14-1-handoff]]
 - 이전:
-- 다음:
+- 다음: [[macromium-2026-12-16-1-case]]
