@@ -118,3 +118,8 @@ pre {
 .step + .step { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--line); }
 .step span { white-space: pre-wrap; word-break: break-all; }
 .step .link { flex: none; }
+
+.step .tools { flex: none; display: flex; gap: 4px; }
+.step .tools .link:disabled { opacity: .3; cursor: default; }
+.add-row { margin-top: 6px; gap: 6px; }
+.key-combo { flex: 1; min-width: 0; cursor: pointer; }

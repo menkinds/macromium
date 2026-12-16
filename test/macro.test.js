@@ -49,6 +49,7 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
   const clickedSteps = [];
   const removed = [];
   const windowsRemoved = [];
+  const reloaded = [];
   const waits = [];
   let lastSig = '';
   const intervals = new Set();
@@ -109,7 +110,8 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
         return { ...tabs.find((tab) => tab.id === id) };
       },
       async update(id) { return { ...tabs.find((tab) => tab.id === id) }; },
-      async remove(id) { removed.push(id); }
+      async remove(id) { removed.push(id); },
+      async reload(id) { reloaded.push(id); }
     },
     windows: {
       async update() {},
@@ -117,7 +119,8 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
     },
     scripting: {
       async executeScript(details) {
-        const sel = details.args && details.args[0] && details.args[0].selector;
+        const a0 = details.args && details.args[0];
+        const sel = a0 && (a0.selector || (a0.type === 'key' ? 'key:' + a0.key : undefined));
         const t = throwOnce.indexOf(sel);
         if (t >= 0) { throwOnce.splice(t, 1); throw new Error('Frame was removed'); }
         if (notFoundTabs.includes(details.target.tabId)) return [{ result: { ok: false, reason: 'missing' } }];
@@ -142,7 +145,7 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
   vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
 
   return {
-    context, store, clicked, clickedSteps, removed, windowsRemoved, waits,
+    context, store, clicked, clickedSteps, removed, windowsRemoved, reloaded, waits,
     cleanup() {
       timerApi.cleanup();
       for (const id of timeouts) realClearTimeout(id);
@@ -270,13 +273,15 @@ function loadPopup(settings) {
       scrollHeight: 0,
       classList: { add() {}, remove() {} },
       listeners: {},
-      addEventListener(event, fn) { this.listeners[event] = fn; }
+      addEventListener(event, fn) { this.listeners[event] = fn; },
+      append() {},
+      appendChild() {}
     };
   }
   for (const id of ['delaySec', 'afterClickSec', 'findTimeoutSec', 'initialDelaySec', 'stepDelaySec']) make(id, 'number');
   for (const id of ['order', 'clickMode', 'onNotFound']) make(id, 'select');
   make('coordFallback', 'checkbox');
-  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'clearTarget']) {
+  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'clearTarget', 'keyCombo', 'addKey', 'addReload']) {
     make(id, 'text');
   }
 
@@ -627,6 +632,61 @@ serial('start works again after stop', async () => {
     const again = await env.context.start(1, 1);
     assert.equal(again.ok, true);
     assert.equal(env.store.run.running, true);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('reload and key steps run in order with click steps', async () => {
+  const tabs = makeTabs(2);
+  const targets = [
+    { selector: '#a' },
+    { type: 'reload' },
+    { type: 'key', key: 'Enter', ctrl: true }
+  ];
+  const env = loadBackground({ tabs, targets, target: null, settings: baseSettings() });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'mixed run did not finish');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:key:Enter', '2:#a', '2:key:Enter']);
+    assert.deepEqual(env.reloaded, [1, 2]);
+    assert.deepEqual(env.removed, [1]);
+    assert.equal(env.store.run.done, 2);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('popup moves a step up and down', async () => {
+  const env = loadPopup({});
+  try {
+    const a = { selector: '#a' }, b = { selector: '#b' }, c = { selector: '#c' };
+    env.context.renderTargets([a, b, c]);
+    await env.context.moveTarget(2, -1);
+    assert.deepEqual(env.store.targets.map((t) => t.selector), ['#a', '#c', '#b']);
+    env.context.renderTargets(env.store.targets);
+    await env.context.moveTarget(0, 1);
+    assert.deepEqual(env.store.targets.map((t) => t.selector), ['#c', '#a', '#b']);
+    env.context.renderTargets(env.store.targets);
+    await env.context.moveTarget(0, -1); // 맨 위는 그대로
+    assert.deepEqual(env.store.targets.map((t) => t.selector), ['#c', '#a', '#b']);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('popup adds key and reload steps', async () => {
+  const env = loadPopup({});
+  try {
+    env.context.renderTargets([{ selector: '#a' }]);
+    const ev = { key: 'k', ctrlKey: true, shiftKey: true, altKey: false, metaKey: false, preventDefault() {} };
+    env.elements.keyCombo.listeners.keydown(ev);
+    assert.equal(env.elements.keyCombo.value, 'Ctrl+Shift+K');
+    await env.elements.addKey.listeners.click();
+    assert.deepEqual(JSON.parse(JSON.stringify(env.store.targets[1])), { type: 'key', key: 'k', ctrl: true, shift: true, alt: false, meta: false });
+    env.context.renderTargets(env.store.targets);
+    await env.elements.addReload.listeners.click();
+    assert.deepEqual(JSON.parse(JSON.stringify(env.store.targets[2])), { type: 'reload' });
   } finally {
     env.cleanup();
   }

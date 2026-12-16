@@ -167,7 +167,7 @@ async function start(windowId, activeTabId) {
     startedAt: current && current.startedAt >= Date.now() ? current.startedAt + 1 : Date.now(),
     log: []
   };
-  await log(run, `시작: 탭 ${queue.length}개 × ${targets.length}단계 클릭, ${queue.length - 1}개 닫기 예정 (마지막 탭은 클릭 후 유지)`);
+  await log(run, `시작: 탭 ${queue.length}개 × ${targets.length}단계, ${queue.length - 1}개 닫기 예정 (마지막 탭은 클릭 후 유지)`);
   await schedule(run, secondsToMs(settings.initialDelaySec));
   return { ok: true };
 }
@@ -277,21 +277,28 @@ async function doClick(run) {
   // 2단계부터는 앞 단계 클릭으로 페이지가 바뀌는 중일 수 있어, 스크립트가 끊기면 로딩을 기다렸다 다시 시도
   const tries = step > 0 ? 4 : 1;
   let result;
-  for (let i = 0; i < tries; i++) {
+  if (target && target.type === 'reload') {
+    await chrome.tabs.reload(tabId);
+    await new Promise((r) => setTimeout(r, 500));
+    await waitForComplete(tabId, 30000);
+    if (!(await isStillRunning(run))) return;
+    result = { ok: true, method: '새로고침' };
+  }
+  for (let i = 0; !result && i < tries; i++) {
     try {
       const [res] = await chrome.scripting.executeScript({
         target: { tabId },
-        func: clickInPage,
+        func: target && target.type === 'key' ? keyInPage : clickInPage,
         args: [target, settings.clickMode, settings.coordFallback, settings.findTimeoutSec * 1000]
       });
       result = res && res.result ? res.result : { ok: false, reason: '스크립트 결과 없음' };
-      break;
     } catch (e) {
       result = { ok: false, reason: '스크립트 실행 불가 (' + (e.message || e) + ')' };
       if (i + 1 >= tries || !(await tabExists(tabId))) break;
       await new Promise((r) => setTimeout(r, 500));
       await waitForComplete(tabId, 30000);
       if (!(await isStillRunning(run))) return;
+      result = null;
     }
   }
 
@@ -315,13 +322,13 @@ async function doClick(run) {
 
   if (step + 1 < steps) {
     // 같은 탭의 다음 클릭 단계
-    await log(run, `${label} "${title}": 클릭 완료 (${result.method})`);
+    await log(run, `${label} "${title}": 완료 (${result.method})`);
     run.step = step + 1;
     return schedule(run, secondsToMs(settings.stepDelaySec));
   }
 
   const isLast = run.index === run.queue.length - 1;
-  await log(run, `${label} "${title}": 클릭 완료 (${result.method})` + (isLast ? ' — 마지막 탭이라 닫지 않음' : ''));
+  await log(run, `${label} "${title}": 완료 (${result.method})` + (isLast ? ' — 마지막 탭이라 닫지 않음' : ''));
   if (isLast) {
     run.done += 1;
     return finish(run);
@@ -442,6 +449,31 @@ async function clickInPage(target, mode, coordFallback, timeoutMs) {
     if (res) { res.method += ' (요소를 못 찾아 좌표로 대체)'; return res; }
   }
   return { ok: false, reason: '선택자에 맞는 요소 없음: ' + target.selector };
+}
+
+// 키보드 단축키를 페이지의 포커스된 요소에 보냅니다 (executeScript 로 주입, 외부 변수 참조 금지).
+// 페이지가 듣는 키 이벤트만 동작하며, 브라우저 자체 단축키(Ctrl+T 등)는 보낼 수 없습니다.
+function keyInPage(target) {
+  if (!target || !target.key) return { ok: false, reason: '키가 지정되지 않음' };
+  const el = document.activeElement && document.activeElement !== document.documentElement
+    ? document.activeElement : document.body;
+  const key = target.key;
+  const code = key.length === 1
+    ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /[0-9]/.test(key) ? 'Digit' + key : '')
+    : key;
+  const init = { key, code, bubbles: true, cancelable: true, composed: true,
+    ctrlKey: !!target.ctrl, shiftKey: !!target.shift, altKey: !!target.alt, metaKey: !!target.meta };
+  const notCancelled = el.dispatchEvent(new KeyboardEvent('keydown', init));
+  if (key.length === 1 || key === 'Enter') el.dispatchEvent(new KeyboardEvent('keypress', init));
+  el.dispatchEvent(new KeyboardEvent('keyup', init));
+  // 가짜 Enter 는 폼을 보내지 않으므로, 입력칸에서 Enter 면 폼 제출을 대신 해 줌
+  if (notCancelled && key === 'Enter' && !target.ctrl && !target.alt && !target.meta && el.form
+      && el.tagName === 'INPUT' && typeof el.form.requestSubmit === 'function') {
+    el.form.requestSubmit();
+  }
+  const name = [target.ctrl && 'Ctrl', target.alt && 'Alt', target.shift && 'Shift', target.meta && 'Meta', key]
+    .filter(Boolean).join('+');
+  return { ok: true, method: '키 ' + name + ' → <' + el.tagName.toLowerCase() + '>' };
 }
 
 // ---------- 메시지 ----------
