@@ -8,7 +8,7 @@ tags: ["handoff", "macromium"]
 hub: "[[gbrain-notes/bossard/project-logs/macromium/README_CLAUDE.md|README_CLAUDE]]"
 pair: "[[macromium-2026-12-16-1-case]]"
 prev: "[[macromium-2026-12-14-1-handoff]]"
-next: ""
+next: "[[macromium-2026-12-16-2-handoff]]"
 gbrain: "전송됨"
 ---
 
@@ -41,4 +41,4 @@ gbrain: "전송됨"
 - 허브: [[gbrain-notes/bossard/project-logs/macromium/README_CLAUDE.md|README_CLAUDE]]
 - 짝: [[macromium-2026-12-16-1-case]]
 - 이전: [[macromium-2026-12-14-1-handoff]]
-- 다음:
+- 다음: [[macromium-2026-12-16-2-handoff]]
