@@ -43,7 +43,7 @@ function baseSettings(over = {}) {
   };
 }
 
-function loadBackground({ tabs, settings, target = TARGET, targets, instant = true, notFound = [], throwOnce = [], notFoundTabs = [], onClick = null }) {
+function loadBackground({ tabs, settings, target = TARGET, targets, instant = true, notFound = [], throwOnce = [], notFoundTabs = [], onClick = null, attachError = null }) {
   const store = { settings, target, targets, run: null };
   const clicked = [];
   const clickedSteps = [];
@@ -52,6 +52,7 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
   const reloaded = [];
   const modes = [];
   const waits = [];
+  const debug = { attached: [], detached: [], commands: [] };
   let lastSig = '';
   const intervals = new Set();
   const timeouts = new Set();
@@ -118,6 +119,12 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
       async update() {},
       async remove(id) { windowsRemoved.push(id); }
     },
+    debugger: {
+      async attach(t) { if (attachError) throw new Error(attachError); debug.attached.push(t.tabId); },
+      async detach(t) { debug.detached.push(t.tabId); },
+      async sendCommand(t, method, params) { debug.commands.push({ tabId: t.tabId, method, params }); },
+      onDetach: { addListener() {} }
+    },
     scripting: {
       async executeScript(details) {
         const a0 = details.args && details.args[0];
@@ -130,7 +137,8 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
         clicked.push(details.target.tabId);
         modes.push(details.args[1]);
         clickedSteps.push(details.target.tabId + ':' + sel);
-        return [{ result: { ok: true, method: 'test' } }];
+        if (details.args[4]) debug.located = (debug.located || 0) + 1;
+        return [{ result: { ok: true, method: 'test', x: 11, y: 22 } }];
       }
     }
   };
@@ -147,7 +155,7 @@ function loadBackground({ tabs, settings, target = TARGET, targets, instant = tr
   vm.runInContext(fs.readFileSync(path.join(root, 'background.js'), 'utf8'), context, { filename: 'background.js' });
 
   return {
-    context, store, clicked, clickedSteps, removed, windowsRemoved, reloaded, modes, waits,
+    context, store, clicked, clickedSteps, removed, windowsRemoved, reloaded, modes, waits, debug,
     cleanup() {
       timerApi.cleanup();
       for (const id of timeouts) realClearTimeout(id);
@@ -284,7 +292,8 @@ function loadPopup(settings) {
   for (const id of ['delaySec', 'afterClickSec', 'findTimeoutSec', 'initialDelaySec', 'stepDelaySec', 'waitSec']) make(id, 'number');
   for (const id of ['order', 'onNotFound']) make(id, 'select');
   make('coordFallback', 'checkbox');
-  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'pickCoords', 'clearTarget', 'keyCombo', 'addKey', 'addReload', 'addWait', 'openFiles']) {
+  make('realInput', 'checkbox');
+  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'pickCoords', 'clearTarget', 'keyCombo', 'addKey', 'addReload', 'addWait', 'openFiles', 'addPause', 'resume']) {
     make(id, 'text');
   }
 
@@ -788,6 +797,112 @@ serial('settings file round-trips and rejects foreign files', async () => {
   assert.equal(ctx.safeFileName(' 주문/확인 '), '주문_확인.json');
   assert.equal(ctx.safeFileName('a.json'), 'a.json');
   assert.equal(ctx.safeFileName('  '), '');
+});
+
+serial('real input mode clicks and types through the debugger and detaches at the end', async () => {
+  const targets = [{ selector: '#a' }, { type: 'key', key: 'a' }, { type: 'reload' }];
+  const env = loadBackground({ tabs: makeTabs(2), targets, target: null, settings: baseSettings({ realInput: true }) });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'real run did not finish');
+    assert.equal(env.store.run.done, 2);
+    assert.deepEqual(env.debug.attached, [1, 2]); // 탭마다 한 번만 붙임
+    assert.equal(env.debug.located, 4); // 클릭·키 단계는 위치만 찾고 페이지 이벤트는 만들지 않음
+    const mouse = env.debug.commands.filter((c) => c.method === 'Input.dispatchMouseEvent' && c.tabId === 1);
+    assert.deepEqual(mouse.map((c) => c.params.type + '@' + c.params.x + ',' + c.params.y),
+      ['mouseMoved@11,22', 'mousePressed@11,22', 'mouseReleased@11,22']);
+    const keys = env.debug.commands.filter((c) => c.method === 'Input.dispatchKeyEvent' && c.tabId === 1);
+    assert.deepEqual(keys.map((c) => c.params.type), ['keyDown', 'keyUp']);
+    assert.equal(keys[0].params.text, 'a');
+    assert.deepEqual(env.reloaded, [1, 2]);
+    assert.ok(env.debug.detached.includes(2));
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('script mode never touches the debugger', async () => {
+  const env = loadBackground({ tabs: makeTabs(2), settings: baseSettings() });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'script run did not finish');
+    assert.equal(env.debug.attached.length, 0);
+    assert.equal(env.debug.commands.length, 0);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('real input stops with a message when the debugger cannot attach', async () => {
+  const env = loadBackground({ tabs: makeTabs(2), settings: baseSettings({ realInput: true }), attachError: 'Cannot access a chrome:// URL' });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.running === false, 'attach failure did not stop');
+    assert.match(env.store.run.status, /진짜 입력을 쓸 수 없음/);
+    assert.deepEqual(env.clicked, []);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('key event params carry modifiers, virtual key codes and text', () => {
+  const env = loadBackground({ tabs: makeTabs(1), settings: baseSettings() });
+  try {
+    const [down, up] = env.context.keyEventParams({ key: 'k', ctrl: true, shift: true });
+    assert.equal(down.type, 'rawKeyDown');
+    assert.equal(down.modifiers, 2 | 8);
+    assert.equal(down.windowsVirtualKeyCode, 75);
+    assert.equal(down.code, 'KeyK');
+    assert.equal(down.text, undefined);
+    assert.equal(up.type, 'keyUp');
+    const [enter] = env.context.keyEventParams({ key: 'Enter' });
+    assert.equal(enter.type, 'keyDown');
+    assert.equal(enter.text, '\r');
+    assert.equal(enter.windowsVirtualKeyCode, 13);
+    assert.equal(env.context.keyEventParams({ key: 'F5' })[0].windowsVirtualKeyCode, 116);
+    assert.equal(env.context.keyEventParams({ key: 'Escape' })[0].type, 'rawKeyDown');
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('pause step waits for resume, then continues with the next step', async () => {
+  const targets = [{ selector: '#a' }, { type: 'pause' }, { selector: '#b' }];
+  const env = loadBackground({ tabs: makeTabs(2), targets, target: null, settings: baseSettings() });
+  try {
+    await env.context.start(1, 1);
+    await waitUntil(() => env.store.run && env.store.run.paused, 'did not pause');
+    await new Promise((r) => realSetTimeout(r, 50));
+    assert.deepEqual(env.clickedSteps, ['1:#a']);
+    assert.equal(env.store.run.running, true);
+    assert.deepEqual(env.removed, []);
+    await env.context.tick(); // 알람이 와도 멈춘 채로 있음
+    assert.deepEqual(env.clickedSteps, ['1:#a']);
+    assert.equal((await env.context.resume()).ok, true);
+    await waitUntil(() => env.store.run.paused && env.store.run.index === 1, 'second tab did not pause');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:#b', '2:#a']);
+    assert.deepEqual(env.removed, [1]);
+    await env.context.resume();
+    await waitUntil(() => env.store.run.running === false, 'did not finish after resume');
+    assert.deepEqual(env.clickedSteps, ['1:#a', '1:#b', '2:#a', '2:#b']);
+    assert.equal((await env.context.resume()).ok, false);
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('popup adds a pause step and saves the real input setting', async () => {
+  const env = loadPopup({});
+  try {
+    await env.elements.addPause.listeners.click();
+    assert.equal(env.store.targets[0].type, 'pause');
+    assert.equal(env.context.stepLabel({ type: 'pause' }), '확인');
+    env.elements.realInput.checked = true;
+    await env.context.saveSettings();
+    assert.equal(env.store.settings.realInput, true);
+  } finally {
+    env.cleanup();
+  }
 });
 
 test('macro behavior', async (t) => {
