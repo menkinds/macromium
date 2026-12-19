@@ -33,6 +33,7 @@
         <button id="start" class="primary">시작</button>
         <button id="stop" class="danger">중지</button>
       </div>
+      <button id="resume" class="primary" hidden title="직접 처리(캡차 등)를 마쳤으면 눌러 다음 단계로 갑니다.">계속</button>
     </div>
   </section>
 
@@ -57,12 +58,16 @@
         <input id="keyCombo" class="grow" placeholder="누르고 키 입력 (예: Ctrl+K)" readonly>
         <button id="addKey" class="add">추가</button>
       </div>
-      <button id="addReload" class="add wide">＋ 새로고침</button>
+      <div class="add-line">
+        <button id="addReload" class="add grow">＋ 새로고침</button>
+        <button id="addPause" class="add grow" title="실행을 멈추고 기다립니다. 캡차·로그인처럼 직접 해야 하는 일을 마친 뒤 [계속]을 누르면 이어서 합니다.">＋ 사람 확인</button>
+      </div>
     </div>
   </section>
 
   <section class="card">
     <h2>설정</h2>
+    <label class="check" title="개발자 도구 방식으로 사람이 한 것과 같은 클릭·키를 보냅니다. 다른 사이트 iframe 위 좌표도 누릅니다. 실행 중 탭 위에 &quot;디버깅 중&quot; 띠가 뜹니다."><input type="checkbox" id="realInput"> 진짜 마우스·키 입력 (디버거, 실행 중 "디버깅 중" 띠 표시)</label>
     <label class="check"><input type="checkbox" id="coordFallback"> 요소 찾기 단계: 요소를 못 찾으면 고른 지점 좌표로 클릭</label>
     <label class="field"><span>첫 클릭 전 대기</span>
       <span class="unit"><input type="number" id="initialDelaySec" min="0" step="0.5">초</span>

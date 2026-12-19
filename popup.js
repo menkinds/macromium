@@ -7,10 +7,11 @@ const DEFAULTS = {
   clickMode: 'element',
   coordFallback: true,
   onNotFound: 'stop',
-  findTimeoutSec: 5
+  findTimeoutSec: 5,
+  realInput: false
 };
 // clickMode 는 화면에서 고르지 않습니다(요소 찾기·위치 지정 버튼이 단계마다 mode 를 정함). mode 없는 예전 단계용으로만 남겨 둡니다.
-const FIELDS = ['initialDelaySec', 'delaySec', 'afterClickSec', 'stepDelaySec', 'findTimeoutSec', 'order', 'coordFallback', 'onNotFound'];
+const FIELDS = ['initialDelaySec', 'delaySec', 'afterClickSec', 'stepDelaySec', 'findTimeoutSec', 'order', 'coordFallback', 'onNotFound', 'realInput'];
 const $ = (id) => document.getElementById(id);
 let currentRun = null;
 
@@ -87,7 +88,7 @@ function iconButton(text, title, disabled, onClick) {
 }
 
 function stepKind(t) {
-  return t.type === 'reload' || t.type === 'key' || t.type === 'wait' ? t.type : 'click';
+  return t.type === 'reload' || t.type === 'key' || t.type === 'wait' || t.type === 'pause' ? t.type : 'click';
 }
 
 let defaultMode = 'element';
@@ -100,6 +101,7 @@ function stepLabel(t) {
   if (kind === 'reload') return '새로고침';
   if (kind === 'key') return '키';
   if (kind === 'wait') return '대기';
+  if (kind === 'pause') return '확인';
   return effectiveMode(t) === 'coords' ? '좌표' : '요소';
 }
 
@@ -113,6 +115,7 @@ function describeStep(t) {
   if (kind === 'reload') return '로딩까지 대기';
   if (kind === 'key') return comboName(t);
   if (kind === 'wait') return `${Number(t.sec) || 0}초 기다리기`;
+  if (kind === 'pause') return '직접 처리 후 [계속]';
   if (effectiveMode(t) === 'coords') return `(${t.pageX}, ${t.pageY})`;
   const desc = t.text ? ` "${t.text}"` : '';
   return `${t.selector}${desc}`;
@@ -146,6 +149,7 @@ function renderRun(run) {
   const running = !!(run && run.running);
   $('start').disabled = running;
   $('stop').disabled = !running;
+  $('resume').hidden = !(running && run.paused);
   renderCountdown();
   if (!run) {
     $('progress').textContent = '대기 중'; $('progressBar').style.width = '0';
@@ -168,6 +172,12 @@ function renderCountdown() {
     $('countLabel').textContent = run && !run.running && run.total ? '멈춤' : '대기 중';
     if (run && run.total && run.done >= run.total) $('countLabel').textContent = '완료';
     bar.style.strokeDashoffset = 100;
+    return;
+  }
+  if (run.paused) {
+    $('countdown').textContent = 'II';
+    $('countLabel').textContent = '확인 대기';
+    bar.style.strokeDashoffset = 0;
     return;
   }
   const left = Math.max(0, run.nextAt - Date.now());
@@ -225,6 +235,7 @@ $('addKey').addEventListener('click', async () => {
 });
 
 $('addReload').addEventListener('click', () => addStep({ type: 'reload' }));
+$('addPause').addEventListener('click', () => addStep({ type: 'pause' }));
 
 $('addWait').addEventListener('click', async () => {
   const sec = parseFloat($('waitSec').value);
@@ -244,6 +255,11 @@ $('start').addEventListener('click', async () => {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const res = await chrome.runtime.sendMessage({ type: 'start', windowId: tab.windowId, activeTabId: tab.id });
   if (!res || !res.ok) showError((res && res.error) || '시작하지 못했습니다.');
+});
+
+$('resume').addEventListener('click', async () => {
+  const res = await chrome.runtime.sendMessage({ type: 'resume' });
+  if (!res || !res.ok) showError((res && res.error) || '이어서 하지 못했습니다.');
 });
 
 $('stop').addEventListener('click', async () => {

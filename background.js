@@ -11,7 +11,8 @@ const DEFAULT_SETTINGS = {
   clickMode: 'element', // 'element' | 'coords'
   coordFallback: true,  // 요소 모드에서 요소를 못 찾으면 좌표로 클릭
   onNotFound: 'stop',   // 'stop' | 'skip'
-  findTimeoutSec: 5     // 요소가 나타날 때까지 기다리는 최대 시간
+  findTimeoutSec: 5,    // 요소가 나타날 때까지 기다리는 최대 시간
+  realInput: false      // true = chrome.debugger 로 진짜 마우스·키 입력 (isTrusted, iframe 위 좌표도 클릭)
 };
 
 function secondsToMs(sec) {
@@ -66,6 +67,7 @@ chrome.action.setBadgeBackgroundColor({ color: '#2F7A2C' });
 if (chrome.action.setBadgeTextColor) chrome.action.setBadgeTextColor({ color: '#FFFFFF' });
 
 function badgeText() {
+  if (badgeNextAt === 'paused') return 'II'; // 사람 확인 대기
   const sec = Math.ceil((badgeNextAt - Date.now()) / 1000);
   if (sec <= 0) return '…'; // 지금 클릭/닫기 중
   if (sec < 100) return String(sec);
@@ -83,7 +85,7 @@ function clearBadge() {
 
 // 서비스 워커가 다시 깨어났을 때 배지 복구
 getRun().then((run) => {
-  if (run && run.running) startBadge(run.nextAt);
+  if (run && run.running) startBadge(run.paused ? 'paused' : run.nextAt);
   else clearBadge();
 });
 
@@ -180,7 +182,9 @@ async function stop(reason) {
     const wasRunning = run.running;
     run.running = false;
     run.stopped = true;
+    run.paused = false;
     run.nextAt = 0;
+    await detachAll(run);
     await log(run, reason || (wasRunning ? '사용자가 중지했습니다.' : '중지됨'));
   }
 }
@@ -190,6 +194,7 @@ async function finish(run) {
   await chrome.alarms.clear(ALARM);
   run.running = false;
   run.nextAt = 0;
+  await detachAll(run);
   const closed = run.closed || 0;
   await log(run, `완료: ${run.done}/${run.total} 처리 (건너뜀 ${run.skipped || 0}), ${closed}개 닫음` + ' (마지막 탭은 닫지 않음)');
 }
@@ -201,6 +206,7 @@ async function tick() {
   try {
     const run = await getRun();
     if (!run || !run.running) { clearTimers(); return; }
+    if (run.paused) { clearTimers(); return; } // 사람 확인 대기: [계속]을 눌러야 진행
     if (Date.now() < run.nextAt - 100) {
       // 아직 시간이 안 됨 (중복 호출) → 남은 시간으로 재예약
       if (!timer) await schedule(run, run.nextAt - Date.now());
@@ -212,6 +218,7 @@ async function tick() {
     const run = await getRun();
     if (run && run.running) {
       run.running = false;
+      await detachAll(run);
       await log(run, '오류로 중지: ' + (e && e.message ? e.message : e));
     }
     clearTimers();
@@ -281,6 +288,33 @@ async function doClick(run) {
   await new Promise((r) => setTimeout(r, 300));
   if (!(await isStillRunning(run))) return;
 
+  // 사람 확인 단계: 멈추고 사용자가 직접 처리(캡차 등)한 뒤 팝업의 [계속]을 누르면 다음 단계로
+  if (target && target.type === 'pause') {
+    clearTimers();
+    await chrome.alarms.clear(ALARM);
+    run.paused = true;
+    run.nextAt = 0;
+    run.waitMs = 0;
+    await log(run, `${label} "${title}": 사람 확인 대기 — 직접 처리한 뒤 팝업에서 [계속]을 누르세요`);
+    startBadge('paused');
+    return;
+  }
+
+  // 진짜 입력: 디버거를 먼저 붙임 (붙으면 "디버깅 중" 띠가 생겨 화면이 줄어드므로 좌표는 그 뒤에 계산)
+  const real = !!settings.realInput && target && target.type !== 'reload';
+  if (real) {
+    try {
+      await attachDebugger(tabId);
+    } catch (e) {
+      run = (await getRun()) || run;
+      run.running = false;
+      await log(run, `${label} "${title}": 진짜 입력을 쓸 수 없음 (${e.message || e}) → 중지`);
+      await detachAll(run);
+      return;
+    }
+    if (!(await isStillRunning(run))) return;
+  }
+
   // 2단계부터는 앞 단계 클릭으로 페이지가 바뀌는 중일 수 있어, 스크립트가 끊기면 로딩을 기다렸다 다시 시도
   const tries = step > 0 ? 4 : 1;
   let result;
@@ -296,9 +330,11 @@ async function doClick(run) {
       const [res] = await chrome.scripting.executeScript({
         target: { tabId },
         func: target && target.type === 'key' ? keyInPage : clickInPage,
-        args: [target, target && target.mode ? target.mode : settings.clickMode, settings.coordFallback, settings.findTimeoutSec * 1000]
+        args: [target, target && target.mode ? target.mode : settings.clickMode, settings.coordFallback, settings.findTimeoutSec * 1000, real]
       });
       result = res && res.result ? res.result : { ok: false, reason: '스크립트 결과 없음' };
+      // 진짜 입력: 페이지 스크립트는 위치만 찾고, 입력은 디버거로 보냄
+      if (real && result.ok) result = await realInputAt(tabId, target, result);
     } catch (e) {
       result = { ok: false, reason: '스크립트 실행 불가 (' + (e.message || e) + ')' };
       if (i + 1 >= tries || !(await tabExists(tabId))) break;
@@ -385,9 +421,107 @@ async function doClose(run) {
   return advance(run, settings);
 }
 
+// ---------- 진짜 입력 (chrome.debugger) ----------
+// 개발자 도구와 같은 방식(Input.dispatch*)으로 보낸 입력은 브라우저가 사람이 한 입력처럼 처리합니다(isTrusted = true).
+// 좌표는 탭 화면 기준이라 다른 사이트 iframe 위도 그대로 누릅니다. 붙어 있는 동안 탭 위에 "디버깅 중" 띠가 뜹니다.
+const attachedTabs = new Set();
+
+async function attachDebugger(tabId) {
+  if (attachedTabs.has(tabId)) return;
+  try {
+    await chrome.debugger.attach({ tabId }, '1.3');
+  } catch (e) {
+    // 서비스 워커가 다시 깨어나면 Set 은 비어 있지만 디버거는 붙어 있을 수 있음
+    if (!/already attached/i.test(String(e && e.message))) throw e;
+  }
+  attachedTabs.add(tabId);
+  await new Promise((r) => setTimeout(r, 500)); // 띠가 생겨 화면 크기가 바뀔 때까지
+}
+
+async function detachAll(run) {
+  const ids = new Set(attachedTabs);
+  for (const id of (run && run.queue) || []) ids.add(id);
+  attachedTabs.clear();
+  for (const tabId of ids) {
+    try { await chrome.debugger.detach({ tabId }); } catch (e) {}
+  }
+}
+
+if (chrome.debugger && chrome.debugger.onDetach) {
+  // 사용자가 띠의 [취소]를 누르거나 탭을 닫으면 떨어짐 → 다음 단계에서 다시 붙임
+  chrome.debugger.onDetach.addListener((source) => attachedTabs.delete(source.tabId));
+}
+
+function sendCommand(tabId, method, params) {
+  return chrome.debugger.sendCommand({ tabId }, method, params);
+}
+
+// 키 단계 → Input.dispatchKeyEvent 인자 (keyDown / keyUp)
+function keyEventParams(target) {
+  const key = target.key;
+  const modifiers = (target.alt ? 1 : 0) | (target.ctrl ? 2 : 0) | (target.meta ? 4 : 0) | (target.shift ? 8 : 0);
+  const named = {
+    Enter: 13, Tab: 9, Backspace: 8, Escape: 27, ' ': 32, PageUp: 33, PageDown: 34, End: 35, Home: 36,
+    ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Insert: 45, Delete: 46
+  };
+  let code = key;
+  let vk = named[key] || 0;
+  if (key.length === 1 && key !== ' ') {
+    if (/[a-z]/i.test(key)) { code = 'Key' + key.toUpperCase(); vk = key.toUpperCase().charCodeAt(0); }
+    else if (/[0-9]/.test(key)) { code = 'Digit' + key; vk = key.charCodeAt(0); }
+    else code = '';
+  } else if (key === ' ') code = 'Space';
+  const m = /^F([1-9]|1[0-2])$/.exec(key);
+  if (m) vk = 111 + Number(m[1]);
+  // 글자가 입력되는 키(수정키 없이 누른 글자, Enter)는 text 를 넣어야 입력칸에 들어감
+  const plain = !target.ctrl && !target.alt && !target.meta;
+  const text = key === 'Enter' ? '\r' : plain && key.length === 1 ? key : '';
+  const base = { key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers };
+  return [
+    { ...base, type: text ? 'keyDown' : 'rawKeyDown', ...(text ? { text, unmodifiedText: text } : {}) },
+    { ...base, type: 'keyUp' }
+  ];
+}
+
+async function realInputAt(tabId, target, located) {
+  try {
+    if (target.type === 'key') {
+      for (const p of keyEventParams(target)) await sendCommand(tabId, 'Input.dispatchKeyEvent', p);
+      return { ok: true, method: located.method + ' (진짜 입력)' };
+    }
+    const x = located.x, y = located.y;
+    await sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none' });
+    await new Promise((r) => setTimeout(r, 50));
+    await sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+    await new Promise((r) => setTimeout(r, 60));
+    await sendCommand(tabId, 'Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+    return { ok: true, method: located.method + ` (진짜 클릭 ${x}, ${y})` };
+  } catch (e) {
+    attachedTabs.delete(tabId);
+    return { ok: false, reason: '진짜 입력 실패 (' + (e.message || e) + ')' };
+  }
+}
+
+// 사람 확인 단계에서 멈춘 실행을 이어감
+async function resume() {
+  const run = await getRun();
+  if (!run || !run.running || !run.paused) return { ok: false, error: '확인을 기다리는 실행이 없습니다.' };
+  const settings = await getSettings();
+  const steps = (run.targets || []).length;
+  const step = run.step || 0;
+  const no = run.index + 1;
+  const label = steps > 1 ? `탭 ${no} 단계 ${step + 1}/${steps}` : `탭 ${no}`;
+  const tab = await tabExists(run.queue[run.index]);
+  const title = tab ? (tab.title || tab.url || '').slice(0, 40) : '';
+  run.paused = false;
+  await afterStep(run, settings, step, steps, label, title, '사람 확인 완료');
+  return { ok: true };
+}
+
 // ---------- 페이지 안에서 실행되는 클릭 함수 (executeScript 로 주입) ----------
 // 주의: 이 함수는 직렬화되어 페이지에서 실행되므로 외부 변수를 참조하면 안 됩니다.
-async function clickInPage(target, mode, coordFallback, timeoutMs) {
+// locateOnly = true 면 클릭하지 않고 클릭할 화면 좌표(x, y)만 돌려줌 (진짜 입력용)
+async function clickInPage(target, mode, coordFallback, timeoutMs, locateOnly) {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function fire(el, x, y) {
@@ -423,8 +557,8 @@ async function clickInPage(target, mode, coordFallback, timeoutMs) {
     // 요소 위에 다른 요소가 덮고 있으면 그 지점의 실제 요소(자식 등)에 이벤트 발생
     const hit = document.elementFromPoint(x, y);
     const dest = hit && (hit === el || el.contains(hit)) ? hit : el;
-    fire(dest, x, y);
-    return { ok: true, method: '요소: ' + target.selector };
+    if (!locateOnly) fire(dest, x, y);
+    return { ok: true, x, y, method: '요소: ' + target.selector };
   }
 
   async function byCoords() {
@@ -445,8 +579,8 @@ async function clickInPage(target, mode, coordFallback, timeoutMs) {
       if (Date.now() >= end) return null;
       await sleep(250);
     }
-    fire(el, x, y);
-    return { ok: true, method: `좌표 (${target.pageX}, ${target.pageY}) → <${el.tagName.toLowerCase()}>` };
+    if (!locateOnly) fire(el, x, y);
+    return { ok: true, x, y, method: `좌표 (${target.pageX}, ${target.pageY}) → <${el.tagName.toLowerCase()}>` };
   }
 
   if (!target) return { ok: false, reason: '저장된 대상 없음' };
@@ -467,11 +601,15 @@ async function clickInPage(target, mode, coordFallback, timeoutMs) {
 
 // 키보드 단축키를 페이지의 포커스된 요소에 보냅니다 (executeScript 로 주입, 외부 변수 참조 금지).
 // 페이지가 듣는 키 이벤트만 동작하며, 브라우저 자체 단축키(Ctrl+T 등)는 보낼 수 없습니다.
-function keyInPage(target) {
+// locateOnly = true 면 보내지 않고 포커스된 요소만 알려 줌 (진짜 입력은 디버거가 보냄)
+function keyInPage(target, mode, coordFallback, timeoutMs, locateOnly) {
   if (!target || !target.key) return { ok: false, reason: '키가 지정되지 않음' };
   const el = document.activeElement && document.activeElement !== document.documentElement
     ? document.activeElement : document.body;
   const key = target.key;
+  const name = [target.ctrl && 'Ctrl', target.alt && 'Alt', target.shift && 'Shift', target.meta && 'Meta', key]
+    .filter(Boolean).join('+');
+  if (locateOnly) return { ok: true, method: '키 ' + name + ' → <' + el.tagName.toLowerCase() + '>' };
   const code = key.length === 1
     ? (/[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : /[0-9]/.test(key) ? 'Digit' + key : '')
     : key;
@@ -485,8 +623,6 @@ function keyInPage(target) {
       && el.tagName === 'INPUT' && typeof el.form.requestSubmit === 'function') {
     el.form.requestSubmit();
   }
-  const name = [target.ctrl && 'Ctrl', target.alt && 'Alt', target.shift && 'Shift', target.meta && 'Meta', key]
-    .filter(Boolean).join('+');
   return { ok: true, method: '키 ' + name + ' → <' + el.tagName.toLowerCase() + '>' };
 }
 
@@ -495,6 +631,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg.type === 'start') {
       sendResponse(await start(msg.windowId, msg.activeTabId));
+    } else if (msg.type === 'resume') {
+      sendResponse(await resume());
     } else if (msg.type === 'stop') {
       await stop();
       sendResponse({ ok: true });

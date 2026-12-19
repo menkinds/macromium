@@ -28,7 +28,11 @@
   coordTip.style.cssText =
     'position:fixed;pointer-events:none;z-index:2147483647;background:#1d4ed8;color:#fff;' +
     'font:12px/1.3 monospace;padding:2px 6px;border-radius:4px;display:none;';
-  const overlays = MODE === 'coords' ? [hLine, vLine, coordTip] : [box];
+  // 위치 지정: 화면 전체를 덮는 투명 판. 다른 사이트 iframe(캡차 등) 위에서도 마우스 위치를 받기 위함
+  const catcher = document.createElement('div');
+  catcher.style.cssText =
+    'position:fixed;left:0;top:0;width:100vw;height:100vh;z-index:2147483646;background:transparent;cursor:crosshair;';
+  const overlays = MODE === 'coords' ? [catcher, hLine, vLine, coordTip] : [box];
   const prevCursor = document.documentElement.style.cursor;
   if (MODE === 'coords') document.documentElement.style.cursor = 'crosshair';
   for (const el of overlays.concat(tip)) document.documentElement.appendChild(el);
