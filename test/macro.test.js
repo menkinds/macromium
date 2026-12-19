@@ -262,6 +262,7 @@ function loadPopup(settings) {
   const store = { settings: settings || {}, target: null, run: null };
   const elements = {};
   const intervals = new Set();
+  const injected = [];
   function make(id, type) {
     elements[id] = {
       id,
@@ -281,9 +282,9 @@ function loadPopup(settings) {
     };
   }
   for (const id of ['delaySec', 'afterClickSec', 'findTimeoutSec', 'initialDelaySec', 'stepDelaySec', 'waitSec']) make(id, 'number');
-  for (const id of ['order', 'clickMode', 'onNotFound']) make(id, 'select');
+  for (const id of ['order', 'onNotFound']) make(id, 'select');
   make('coordFallback', 'checkbox');
-  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'clearTarget', 'keyCombo', 'addKey', 'addReload', 'addWait', 'openFiles']) {
+  for (const id of ['target', 'start', 'stop', 'progress', 'progressBar', 'status', 'log', 'countdown', 'countLabel', 'ringBar', 'pick', 'pickCoords', 'clearTarget', 'keyCombo', 'addKey', 'addReload', 'addWait', 'openFiles']) {
     make(id, 'text');
   }
 
@@ -301,14 +302,15 @@ function loadPopup(settings) {
       },
       onChanged: { addListener() {} }
     },
-    tabs: { async query() { return []; } },
-    scripting: { async executeScript() {} },
+    tabs: { async query() { return [{ id: 7, windowId: 1 }]; } },
+    scripting: { async executeScript(details) { injected.push(details); } },
     runtime: { async sendMessage() { return { ok: true }; } }
   };
 
   const context = {
     chrome,
     console,
+    window: { close() {} },
     document: {
       getElementById: (id) => elements[id],
       createElement: () => ({ style: {}, append() {}, appendChild() {}, addEventListener() {} })
@@ -327,7 +329,7 @@ function loadPopup(settings) {
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(root, 'popup.js'), 'utf8'), context, { filename: 'popup.js' });
   return {
-    context, elements, store,
+    context, elements, store, injected,
     cleanup() { for (const id of intervals) realClearInterval(id); }
   };
 }
@@ -726,19 +728,42 @@ serial('a step can click by coordinates while the default is element', async () 
   }
 });
 
-serial('popup adds a wait step and toggles a click step to coordinates', async () => {
+serial('popup element finder and position picker open different pickers', async () => {
+  const env = loadPopup({});
+  try {
+    for (const [button, mode] of [['pick', 'element'], ['pickCoords', 'coords']]) {
+      env.injected.length = 0;
+      await env.elements[button].listeners.click();
+      assert.equal(env.injected.length, 2);
+      assert.equal(typeof env.injected[0].func, 'function');
+      assert.deepEqual(Array.from(env.injected[0].args), [mode]);
+      assert.deepEqual(Array.from(env.injected[1].files), ['picker.js']);
+    }
+    assert.equal(env.context.stepLabel({ mode: 'coords', pageX: 1, pageY: 2 }), '좌표');
+    assert.equal(env.context.stepLabel({ mode: 'element', selector: '#a' }), '요소');
+    assert.equal(env.context.describeStep({ mode: 'coords', pageX: 1, pageY: 2 }), '(1, 2)');
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('popup settings save keeps the hidden legacy clickMode', async () => {
+  const env = loadPopup({ clickMode: 'coords' });
+  try {
+    await env.context.saveSettings();
+    assert.equal(env.store.settings.clickMode, 'coords');
+  } finally {
+    env.cleanup();
+  }
+});
+
+serial('popup adds a wait step', async () => {
   const env = loadPopup({});
   try {
     env.context.renderTargets([{ selector: '#a', pageX: 1, pageY: 2 }]);
     env.elements.waitSec.value = '2.5';
     await env.elements.addWait.listeners.click();
     assert.deepEqual(JSON.parse(JSON.stringify(env.store.targets[1])), { type: 'wait', sec: 2.5 });
-    env.context.renderTargets(env.store.targets);
-    await env.context.toggleMode(0);
-    assert.equal(env.store.targets[0].mode, 'coords');
-    env.context.renderTargets(env.store.targets);
-    await env.context.toggleMode(0);
-    assert.equal(env.store.targets[0].mode, 'element');
     const before = env.store.targets.length;
     env.elements.waitSec.value = '0';
     await env.elements.addWait.listeners.click();

@@ -1,20 +1,37 @@
-// 페이지에 주입되어 사용자가 클릭한 요소의 선택자와 좌표를 저장합니다.
+// 페이지에 주입되어 클릭할 곳을 고릅니다. 고르는 방식은 window.__tccPickMode 로 정합니다.
+//  'element': 요소 찾기 — 마우스 아래 요소를 강조하고, 클릭한 요소의 선택자를 저장
+//  'coords' : 위치 지정 — 십자선만 보이고, 클릭한 지점의 좌표만 저장 (요소 정보 없음)
 (() => {
   if (window.__tccPickerActive) return;
   window.__tccPickerActive = true;
+  const MODE = window.__tccPickMode === 'coords' ? 'coords' : 'element';
 
   const box = document.createElement('div');
   box.style.cssText =
     'position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #dc2626;' +
     'background:rgba(220,38,38,0.12);border-radius:2px;transition:all 40ms;display:none;';
   const tip = document.createElement('div');
-  tip.textContent = '클릭할 위치를 선택하세요 (Esc: 취소)';
+  tip.textContent = MODE === 'coords'
+    ? '위치 지정: 클릭할 지점을 누르세요 (Esc: 취소)'
+    : '요소 찾기: 클릭할 요소를 누르세요 (Esc: 취소)';
   tip.style.cssText =
     'position:fixed;top:8px;left:50%;transform:translateX(-50%);z-index:2147483647;' +
     'background:#111827;color:#fff;font:13px/1.4 sans-serif;padding:6px 12px;border-radius:6px;' +
     'pointer-events:none;box-shadow:0 2px 8px rgba(0,0,0,.3);';
-  document.documentElement.appendChild(box);
-  document.documentElement.appendChild(tip);
+  // 위치 지정용 십자선과 좌표 표시
+  const lineCss = 'position:fixed;pointer-events:none;z-index:2147483647;background:rgba(37,99,235,.8);display:none;';
+  const hLine = document.createElement('div');
+  hLine.style.cssText = lineCss + 'left:0;right:0;height:1px;';
+  const vLine = document.createElement('div');
+  vLine.style.cssText = lineCss + 'top:0;bottom:0;width:1px;';
+  const coordTip = document.createElement('div');
+  coordTip.style.cssText =
+    'position:fixed;pointer-events:none;z-index:2147483647;background:#1d4ed8;color:#fff;' +
+    'font:12px/1.3 monospace;padding:2px 6px;border-radius:4px;display:none;';
+  const overlays = MODE === 'coords' ? [hLine, vLine, coordTip] : [box];
+  const prevCursor = document.documentElement.style.cursor;
+  if (MODE === 'coords') document.documentElement.style.cursor = 'crosshair';
+  for (const el of overlays.concat(tip)) document.documentElement.appendChild(el);
 
   function isUnique(sel) {
     try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; }
@@ -62,6 +79,16 @@
   }
 
   function onMove(e) {
+    if (MODE === 'coords') {
+      const x = Math.round(e.clientX), y = Math.round(e.clientY);
+      hLine.style.display = vLine.style.display = coordTip.style.display = 'block';
+      hLine.style.top = y + 'px';
+      vLine.style.left = x + 'px';
+      coordTip.textContent = `(${Math.round(x + window.scrollX)}, ${Math.round(y + window.scrollY)})`;
+      coordTip.style.left = (x + 12) + 'px';
+      coordTip.style.top = (y + 12) + 'px';
+      return;
+    }
     const el = e.target;
     if (!(el instanceof Element)) return;
     const r = el.getBoundingClientRect();
@@ -86,20 +113,14 @@
     window.removeEventListener('pointerdown', block, true);
     window.removeEventListener('pointerup', block, true);
     window.removeEventListener('keydown', onKey, true);
-    box.remove();
-    tip.remove();
+    for (const el of overlays.concat(tip)) el.remove();
+    document.documentElement.style.cursor = prevCursor;
     window.__tccPickerActive = false;
   }
 
   function onClick(e) {
     block(e);
-    const el = e.target;
-    const selector = buildSelector(el);
-    const text = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60);
-    const target = {
-      selector,
-      tag: el.tagName ? el.tagName.toLowerCase() : '',
-      text,
+    const pos = {
       clientX: Math.round(e.clientX),
       clientY: Math.round(e.clientY),
       pageX: Math.round(e.clientX + window.scrollX),
@@ -109,10 +130,22 @@
       url: location.href,
       pickedAt: Date.now()
     };
+    let target, label;
+    if (MODE === 'coords') {
+      target = { mode: 'coords', ...pos };
+      label = `좌표 (${pos.pageX}, ${pos.pageY})`;
+    } else {
+      const el = e.target;
+      const selector = buildSelector(el);
+      const text = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().slice(0, 60);
+      // 좌표는 '요소를 못 찾으면 좌표로 클릭' 설정을 켰을 때만 쓰입니다.
+      target = { mode: 'element', selector, tag: el.tagName ? el.tagName.toLowerCase() : '', text, ...pos };
+      label = '요소 ' + selector;
+    }
     cleanup();
     chrome.runtime.sendMessage({ type: 'pickResult', target });
     const done = document.createElement('div');
-    done.textContent = '위치가 저장되었습니다: ' + selector;
+    done.textContent = '저장되었습니다: ' + label;
     done.style.cssText = tip.style.cssText + 'background:#065f46;';
     document.documentElement.appendChild(done);
     setTimeout(() => done.remove(), 2000);

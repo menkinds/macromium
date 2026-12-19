@@ -9,7 +9,8 @@ const DEFAULTS = {
   onNotFound: 'stop',
   findTimeoutSec: 5
 };
-const FIELDS = ['initialDelaySec', 'delaySec', 'afterClickSec', 'stepDelaySec', 'findTimeoutSec', 'order', 'clickMode', 'coordFallback', 'onNotFound'];
+// clickMode 는 화면에서 고르지 않습니다(요소 찾기·위치 지정 버튼이 단계마다 mode 를 정함). mode 없는 예전 단계용으로만 남겨 둡니다.
+const FIELDS = ['initialDelaySec', 'delaySec', 'afterClickSec', 'stepDelaySec', 'findTimeoutSec', 'order', 'coordFallback', 'onNotFound'];
 const $ = (id) => document.getElementById(id);
 let currentRun = null;
 
@@ -27,7 +28,8 @@ async function loadAll() {
 }
 
 async function saveSettings() {
-  const s = {};
+  const { settings: old } = await chrome.storage.local.get('settings');
+  const s = { ...(old || {}) };
   for (const f of FIELDS) {
     const el = $(f);
     if (el.type === 'checkbox') s[f] = el.checked;
@@ -57,21 +59,13 @@ function renderTargets(list) {
     no.className = 'no';
     no.textContent = i + 1;
     const badge = document.createElement('span');
-    badge.className = 'badge ' + stepKind(t);
+    badge.className = 'badge ' + stepKind(t) + (stepKind(t) === 'click' ? ' ' + effectiveMode(t) : '');
     badge.textContent = stepLabel(t);
     const body = document.createElement('span');
     body.className = 'body';
     body.textContent = describeStep(t);
     const tools = document.createElement('span');
     tools.className = 'tools';
-    if (stepKind(t) === 'click') {
-      const mode = document.createElement('button');
-      mode.className = 'chip';
-      mode.textContent = effectiveMode(t) === 'coords' ? '좌표' : '요소';
-      mode.title = '요소 찾기 / 좌표 찍기 바꾸기';
-      mode.addEventListener('click', () => toggleMode(i));
-      tools.append(mode);
-    }
     tools.append(
       iconButton('↑', `${i + 1}단계를 위로`, i === 0, () => moveTarget(i, -1)),
       iconButton('↓', `${i + 1}단계를 아래로`, i === currentTargets.length - 1, () => moveTarget(i, 1)),
@@ -106,13 +100,7 @@ function stepLabel(t) {
   if (kind === 'reload') return '새로고침';
   if (kind === 'key') return '키';
   if (kind === 'wait') return '대기';
-  return '클릭';
-}
-
-async function toggleMode(i) {
-  const targets = currentTargets.slice();
-  targets[i] = { ...targets[i], mode: effectiveMode(targets[i]) === 'coords' ? 'element' : 'coords' };
-  await saveTargets(targets);
+  return effectiveMode(t) === 'coords' ? '좌표' : '요소';
 }
 
 function comboName(k) {
@@ -202,15 +190,23 @@ function showError(msg) {
   $('status').classList.add('error');
 }
 
-$('pick').addEventListener('click', async () => {
+// 요소 찾기(pick)와 위치 지정(pickCoords)은 서로 다른 고르기 화면을 띄웁니다.
+async function startPicker(mode) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   try {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: (m) => { window.__tccPickMode = m; },
+      args: [mode]
+    });
     await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['picker.js'] });
     window.close(); // 페이지를 클릭할 수 있도록 팝업 닫기
   } catch (e) {
-    showError('이 페이지에서는 위치를 지정할 수 없습니다. (' + (e.message || e) + ')');
+    showError('이 페이지에서는 고를 수 없습니다. (' + (e.message || e) + ')');
   }
-});
+}
+$('pick').addEventListener('click', () => startPicker('element'));
+$('pickCoords').addEventListener('click', () => startPicker('coords'));
 
 // 키 입력칸: 누른 조합을 기억해 두었다가 [키 추가]로 단계에 넣음
 let pendingKey = null;

@@ -43,7 +43,10 @@
     </div>
     <div id="target" class="steps">단계 없음</div>
     <div class="adder">
-      <button id="pick" class="add wide" title="페이지에서 클릭할 곳을 고릅니다">＋ 클릭 위치 지정</button>
+      <div class="add-line">
+        <button id="pick" class="add grow" title="페이지에서 클릭할 요소를 고릅니다. 실행 때 선택자로 그 요소를 찾아 클릭합니다.">＋ 요소 찾기</button>
+        <button id="pickCoords" class="add grow" title="페이지에서 클릭할 지점을 누릅니다. 실행 때 그 좌표를 클릭합니다.">＋ 위치 지정</button>
+      </div>
       <div class="add-line">
         <span class="add-label">대기</span>
         <span class="unit grow"><input type="number" id="waitSec" min="0.5" step="0.5" value="2">초</span>
@@ -60,13 +63,7 @@
 
   <section class="card">
     <h2>설정</h2>
-    <label class="field"><span>기본 클릭 방식</span>
-      <select id="clickMode">
-        <option value="element">요소 (선택자)</option>
-        <option value="coords">좌표 (x, y)</option>
-      </select>
-    </label>
-    <label class="check"><input type="checkbox" id="coordFallback"> 요소를 못 찾으면 좌표로 클릭</label>
+    <label class="check"><input type="checkbox" id="coordFallback"> 요소 찾기 단계: 요소를 못 찾으면 고른 지점 좌표로 클릭</label>
     <label class="field"><span>첫 클릭 전 대기</span>
       <span class="unit"><input type="number" id="initialDelaySec" min="0" step="0.5">초</span>
     </label>
